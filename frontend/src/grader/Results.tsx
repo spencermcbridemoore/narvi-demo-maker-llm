@@ -9,6 +9,7 @@ import {
   api,
   itemsFor,
   needsReview,
+  saveServedFile,
   SHARED,
   type Bank,
   type Cell,
@@ -294,9 +295,14 @@ export function Results({ bank, run, runs, idMap, source, onSource, hardFlags, o
         <button className="g-ghost small" onClick={() => download(`grades_detail_${run.id}.csv`, toCsv(exportRows(false)))}>
           Detail (one row per item)
         </button>
-        <a className="g-ghost small" href={api.predictionsUrl(run.id)}>
+        <button
+          className="g-ghost small"
+          onClick={() =>
+            saveServedFile(api.predictionsUrl(run.id), `predictions_${run.id}.csv`).catch((e) => onError(errMsg(e)))
+          }
+        >
           predictions.csv (benchmark format)
-        </a>
+        </button>
         {Object.keys(idMap).length > 0 && (
           <button
             className="g-ghost small"

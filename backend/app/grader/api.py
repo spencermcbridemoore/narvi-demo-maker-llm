@@ -157,10 +157,14 @@ async def health():
         except Exception as exc:  # e.g. Azure env vars missing
             return f"unavailable ({type(exc).__name__})"
 
+    # A host may have no model to grade with yet, or not draft at all (the desktop grader):
+    # then no model is built here, and ``grading_off`` is the sentence that says why.
     return {
-        "ok": True, "profile": LLM_PROFILE, "model": name(model_name), "prompt_version": PROMPT_VERSION,
+        "ok": True, "profile": LLM_PROFILE,
+        "model": "" if runner.GRADING_OFF else name(model_name), "prompt_version": PROMPT_VERSION,
         "draft_model": name(draft.model_name), "draft_prompt_version": draft.DRAFT_PROMPT_VERSION,
         "kit": kit_dir() is not None, "efforts": list(EFFORTS), "hard_flags": list(HARD_FLAGS),
+        "drafting": draft.DRAFTING_OFF is None, "grading_off": runner.GRADING_OFF,
     }
 
 
@@ -287,6 +291,8 @@ async def assessment_from_material(body: MaterialIn):
         bank = _register(draft.new_bank(body.material, body.name))
     except NothingToLoad as exc:
         raise _stop(400, str(exc))
+    except rubric.Refusal as exc:   # this process does not draft
+        raise _refusal(exc)
     draft.start(bank.id, *draft.plan(bank, "material"))
     return _bank(bank)
 
@@ -495,6 +501,8 @@ async def set_ai_fill(aid: str, body: AiFillIn):
     a = _working_copy(aid)
     if a.kind != "bank":
         raise _stop(409, rubric.LEGACY_SENTENCE)
+    if body.on and draft.DRAFTING_OFF:
+        raise _stop(409, draft.DRAFTING_OFF)
     a.ai_fill = body.on
     store.save_assessment(a)
     if (body.on and a.rubric_status == "draft" and not draft.is_drafting(aid)

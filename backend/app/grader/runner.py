@@ -28,6 +28,11 @@ from .model import Assessment, Cell, Sample, instance_id, text_fingerprint
 
 INTERRUPTED = "Interrupted by a server restart. Start it again: finished samples are cached."
 
+# Set by a host that has no model to grade with yet (the desktop grader before a model
+# provider is set up, app.desktop): the sentence that refuses a run. None, as in the web
+# app and the CLI: grading uses the grade role's model.
+GRADING_OFF: str | None = None
+
 
 class RunConfig(BaseModel):
     k: int = Field(3, ge=1, le=9)                       # samples per pair; odd avoids ties
@@ -73,6 +78,8 @@ _TASKS: dict[str, asyncio.Task] = {}
 
 
 def new_run(assessment: Assessment, config: RunConfig) -> Run:
+    if GRADING_OFF:
+        raise rubric.Refusal(GRADING_OFF, kind="no_model")
     if assessment.kind != "bank":
         raise rubric.Refusal(rubric.LEGACY_SENTENCE, kind="legacy")
     blockers = rubric.check(assessment)["grade_blockers"]

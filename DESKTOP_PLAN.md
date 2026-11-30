@@ -4,7 +4,8 @@ Proposed 2026-11-24 and agreed with every default on 2026-11-30. This file is th
 desktop grader. Update it when a decision changes; do not let it drift. The web grader's plan is
 [GRADER_PLAN.md](GRADER_PLAN.md), and [GRADER.md](GRADER.md) describes what is built.
 
-- **Status:** agreed. Phase 1 (the shell) comes next, on branch `desktop-p1-shell`.
+- **Status:** Phase 1 (the shell) is built on branch `desktop-p1-shell` (section 14) and
+  waits for the owner's gate.
 - **Each phase:** its own branch off `grader-mvp`, one PR into `grader-mvp`, runnable with tests
   at the end, and the owner's OK before the next. Ask before every commit, push and PR. Nothing
   here touches the server: the web grader on Jetstream2 stays as it is.
@@ -244,6 +245,67 @@ against the real data.
 Data cleaning, non-binary items, several questions at once, figures, AI rubric drafting,
 auto-update, and Mac.
 
-## 14. Phase 1 as built
+## 14. Phase 1 as built (2026-11-30)
 
-(Filled in when Phase 1 is done.)
+How to build and start it is in GRADER.md, "Desktop grader".
+
+**New files.**
+- `backend/app/desktop/`: `home.py` (the data folder, and the process settings made before
+  the grader is imported), `instance.py` (one copy at a time), `server.py` (the lock, the
+  desktop's routes, the built UI), `launcher.py` (port, token, window or browser, smoke test),
+  `__main__.py`.
+- `desktop/run.py` (start from the source tree; the built app's entry point),
+  `desktop/RubricGrader.spec` (PyInstaller, one folder, no console), `desktop/build.ps1`
+  (environment, UI, PyInstaller, smoke test, zip).
+- `frontend/desktop.html`, `frontend/src/desktop/` (the page, the launch token, the desktop's
+  own routes), `frontend/vite.desktop.config.ts` and `frontend/.env.desktop` (the build into
+  `frontend/dist-desktop`, `npm run build:desktop`).
+- `backend/requirements-desktop.txt` and `requirements-desktop-build.txt`, installed into
+  `.venv-desktop` at the repository root.
+- A `desktop` entry in `.claude/launch.json` for development (port 8766, a browser you open
+  yourself, data in `scratch/desktop-dev`).
+
+**Changes to shared code**, all switched off in the web app and the CLI:
+- `app/config.py` does not read `.env` when `GRADER_DESKTOP=1`.
+- `draft.DRAFTING_OFF` and `runner.GRADING_OFF` hold the sentence that refuses drafting or
+  grading in a host that sets them; then `draft.options` offers nothing, and drafting, pasted
+  material, "let the AI fill gaps" and runs are refused with that sentence. `/health` says
+  `drafting` and `grading_off`, and builds no model while grading is off.
+- The UI hides the AI drafting tools when `/health` says drafting is off, and the Grade step
+  shows `grading_off`. Every request carries the launch token once the desktop page has set it;
+  the two downloads that were plain links (Problem Info CSV, predictions.csv) are fetched with
+  it there. The web app's requests and links are as before.
+
+**Decided while building.**
+- The running copy writes its port and launch token to `instance.json` in the data folder, so
+  that a second start can bring it forward (in the browser, after its tab was closed, too). Only
+  programs running as the same Windows user can read it, as with Credential Manager.
+- The model libraries are pinned to the versions the batch tool's comparisons ran on
+  (`langchain-openai` 1.3.2, `openai` 2.43.0).
+- The window allows text selection and zooming (pywebview turns both off by default), and
+  downloads (CSV exports and templates): pywebview then asks where to save each one, in a
+  Save dialog that starts in the Downloads folder.
+- The build script calls `npm.cmd`: in Windows PowerShell, `npm` runs npm's `npm.ps1`, which
+  re-reads the command line and garbles the arguments.
+- A built app writes nothing to a console; its log is `logs\desktop.log` in the data folder.
+- The Content-Security-Policy is strict (no inline scripts or styles), and the built page
+  breaks none of it.
+
+**Checked.**
+- Backend tests: 142 passed, 4 skipped (15 new in `tests/test_desktop.py`: the token, another
+  host, another origin, the page without a token, only the grader's and the desktop's routes,
+  grading and drafting refused with their sentences, the web app unchanged, data only in the
+  data folder, `.env` never read and API keys dropped, one copy at a time, the server in its
+  thread). Frontend: 20 tests (6 new: the launch token, the header, the token-aware download).
+- The build: a 46.7 MB folder, a 25.2 MB zip. The built app's smoke test passes (its window
+  loads the page, the page reaches the API with its token, a request without it gets 401).
+  A second start brings the running copy forward and quits; after the first copy is killed,
+  the next start takes over.
+- In a browser, with the made-up `chen_like` fixtures: the page without the token says it must
+  be opened by the grader; with it, the address loses the token, the files load (2 versions,
+  4 answers, 3 rubric items), no AI tools show, the Problem Info CSV download goes through the
+  lock, the Grade step says grading needs a model provider, "Quit the grader" stops the server,
+  and nothing reaches `%LOCALAPPDATA%\RubricGrader`.
+
+**Not checked yet:** the file picker and downloads inside the window itself (the owner's gate,
+with Q7), and a PC other than the owner's.

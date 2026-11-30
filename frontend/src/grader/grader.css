@@ -15,6 +15,7 @@
 }
 .g-link { margin-left: auto; color: var(--muted); font-size: 0.82rem; text-decoration: none; }
 .g-link:hover { color: var(--accent); }
+.g-quit { margin-left: auto; }
 
 .g-error, .g-notice {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;

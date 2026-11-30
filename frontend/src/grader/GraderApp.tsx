@@ -70,7 +70,18 @@ function loadSession(): Session {
   }
 }
 
-export default function GraderApp() {
+/**
+ * The desktop grader around this app (src/desktop): how it is shown, and how to stop it
+ * where there is no window to close. The web app has none.
+ */
+export type Shell = {
+  version: string;
+  dataFolder: string;
+  /** Opened in the browser (no window of its own): the page offers "Quit". */
+  onQuit?: () => void;
+};
+
+export default function GraderApp({ shell }: { shell?: Shell } = {}) {
   const [health, setHealth] = useState<Health | null>(null);
   const [examples, setExamples] = useState<Example[]>([]);
   const [bank, setBank] = useState<Bank | null>(null);
@@ -195,14 +206,26 @@ export default function GraderApp() {
         {health && (
           <span
             className="g-badge"
-            title={`Grading: ${health.model}, prompt version ${health.prompt_version}. Rubric drafting: ${health.draft_model ?? "not available"}, prompt version ${health.draft_prompt_version ?? "none"}.`}
+            title={
+              `Grading: ${health.model || "no model set up"}, prompt version ${health.prompt_version}. ` +
+              `Rubric drafting: ${health.draft_model || "not available"}` +
+              (health.draft_model ? `, prompt version ${health.draft_prompt_version ?? "none"}.` : ".") +
+              (shell ? ` Desktop grader ${shell.version}; data folder ${shell.dataFolder}.` : "")
+            }
           >
-            {health.profile} · {health.model}
+            {health.profile} · {health.model || "no model set up"}
           </span>
         )}
-        <a className="g-link" href="/">
-          DemoBuilder ↗
-        </a>
+        {!shell && (
+          <a className="g-link" href="/">
+            DemoBuilder ↗
+          </a>
+        )}
+        {shell?.onQuit && (
+          <button className="g-ghost small g-quit" onClick={shell.onQuit}>
+            Quit the grader
+          </button>
+        )}
       </header>
       {error && (
         <div className="g-error" role="alert">
@@ -238,6 +261,8 @@ export default function GraderApp() {
         {step === "problem" && (
           <ProblemStep
             examples={examples}
+            canDraft={health?.drafting !== false}
+            desktop={!!shell}
             currentId={bank?.id}
             onCreated={onCreated}
             onOpen={(id) => openBank(id).catch((e) => setError(errMsg(e)))}
@@ -251,6 +276,7 @@ export default function GraderApp() {
             key={bank.id}
             bank={bank}
             runCount={runs.length}
+            canDraft={health?.drafting !== false}
             onBank={setBank}
             onError={setError}
             onNotice={setNotice}
@@ -340,6 +366,8 @@ function AnswerPrivacy({
 
 function ProblemStep({
   examples,
+  canDraft,
+  desktop,
   currentId,
   onCreated,
   onOpen,
@@ -348,6 +376,10 @@ function ProblemStep({
   onNotice,
 }: {
   examples: Example[];
+  /** False where the server does not draft with AI: no "Paste unstructured material". */
+  canDraft: boolean;
+  /** The desktop grader: the worked example shows only where its kit is installed. */
+  desktop: boolean;
   currentId: string | undefined;
   onCreated: (b: Bank, map?: Record<string, string>, note?: string | null, source?: TextFile) => void;
   onOpen: (id: string) => void;
@@ -447,7 +479,7 @@ function ProblemStep({
 
   const side = (
     <SideBox title="Other ways to start">
-      <h4>Try the worked example</h4>
+      {(chen || !desktop) && <h4>Try the worked example</h4>}
       {chen ? (
         <>
           <p className="g-hint">{chen.description}</p>
@@ -484,7 +516,7 @@ function ProblemStep({
           </div>
         </>
       ) : (
-        <p className="g-hint">The Chen &amp; Wan example isn't installed on this server.</p>
+        !desktop && <p className="g-hint">The Chen &amp; Wan example isn't installed on this server.</p>
       )}
 
       <h4>Paste the CSV text instead</h4>
@@ -513,34 +545,38 @@ function ProblemStep({
         </button>
       </div>
 
-      <h4>Paste unstructured material</h4>
-      <p className="g-hint">
-        Paste a problem with its solution, your grading notes or a point scheme, in any form. The AI drafts a problem
-        bank from it: the problem text and rubric items. Nothing it writes is used until you accept it on the next
-        step. Do not paste student work: the text goes to the AI as it is.
-      </p>
-      <textarea
-        className="g-paste"
-        rows={5}
-        value={material}
-        onChange={(e) => setMaterial(e.target.value)}
-        placeholder={"Problem: …\nSolution: …\nGrading notes: …"}
-        aria-label="Unstructured material"
-      />
-      <div className="g-row">
-        <button
-          className="g-ghost small"
-          disabled={busy || !material.trim()}
-          onClick={() =>
-            guard(async () => {
-              onCreated(await api.draftFromMaterial(name.trim(), material));
-              setMaterial("");
-            })
-          }
-        >
-          Draft a rubric from this
-        </button>
-      </div>
+      {canDraft && (
+        <>
+          <h4>Paste unstructured material</h4>
+          <p className="g-hint">
+            Paste a problem with its solution, your grading notes or a point scheme, in any form. The AI drafts a
+            problem bank from it: the problem text and rubric items. Nothing it writes is used until you accept it on
+            the next step. Do not paste student work: the text goes to the AI as it is.
+          </p>
+          <textarea
+            className="g-paste"
+            rows={5}
+            value={material}
+            onChange={(e) => setMaterial(e.target.value)}
+            placeholder={"Problem: …\nSolution: …\nGrading notes: …"}
+            aria-label="Unstructured material"
+          />
+          <div className="g-row">
+            <button
+              className="g-ghost small"
+              disabled={busy || !material.trim()}
+              onClick={() =>
+                guard(async () => {
+                  onCreated(await api.draftFromMaterial(name.trim(), material));
+                  setMaterial("");
+                })
+              }
+            >
+              Draft a rubric from this
+            </button>
+          </div>
+        </>
+      )}
 
       <h4>Saved problem banks</h4>
       {banks === null && <p className="g-hint">Loading…</p>}
@@ -792,7 +828,9 @@ function GradeStep({
     <StepLayout side={side} sideLabel="Run settings">
       <section className="g-card">
         <h2>Grade</h2>
-        {blockers.length > 0 ? (
+        {health?.grading_off ? (
+          <p className="g-callout">{health.grading_off}</p>
+        ) : blockers.length > 0 ? (
           <>
             <p className="g-callout">Grading cannot start yet.</p>
             <ul className="g-reasons">

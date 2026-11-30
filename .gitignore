@@ -246,3 +246,11 @@ grader_kit/
 backend/app/data/grader/
 # Generated Caddy routes with password hashes (deploy/enable-grader.sh)
 deploy/sites/*.caddy
+
+# Desktop grader (DESKTOP_PLAN.md): its virtual environment, the built UI, and
+# PyInstaller's work and output. The PyInstaller spec itself is kept.
+.venv-desktop/
+frontend/dist-desktop/
+desktop/build/
+desktop/dist/
+!desktop/RubricGrader.spec

@@ -8,7 +8,17 @@
 // marked as not part of the rubric yet, until it is accepted or discarded (Drafts.tsx).
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { api, ApiError, SHARED, type Bank, type Box, type DraftRequest, type Finding, type Proposal } from "./api";
+import {
+  api,
+  ApiError,
+  saveServedFile,
+  SHARED,
+  type Bank,
+  type Box,
+  type DraftRequest,
+  type Finding,
+  type Proposal,
+} from "./api";
 import { NO_FILE, readTextFile, recognize, type TextFile } from "./csv";
 import {
   DraftingStatus,
@@ -104,13 +114,15 @@ const rows = (text: string, min = 2) => Math.min(14, Math.max(min, text.split("\
 type Props = {
   bank: Bank;
   runCount: number; // runs this bank already has
+  /** False where the server does not draft with AI (the desktop grader's first version). */
+  canDraft?: boolean;
   onBank: (b: Bank) => void;
   onError: (m: string) => void;
   onNotice: (m: string | null) => void;
   onNext: () => void;
 };
 
-export function RubricStep({ bank, runCount, onBank, onError, onNotice, onNext }: Props) {
+export function RubricStep({ bank, runCount, canDraft = true, onBank, onError, onNotice, onNext }: Props) {
   const legacy = isLegacy(bank);
   const editable = bank.check.editable;
   const [drafts, setDrafts] = useState<VersionDraft[]>(() => toDrafts(bank));
@@ -662,7 +674,7 @@ export function RubricStep({ bank, runCount, onBank, onError, onNotice, onNext }
           className="g-ghost small"
           onClick={async () => {
             await flush();
-            window.location.assign(api.problemInfoUrl(bankId));
+            await saveServedFile(api.problemInfoUrl(bankId), "problem_info.csv").catch(report);
           }}
         >
           Download as Problem Info CSV
@@ -672,7 +684,7 @@ export function RubricStep({ bank, runCount, onBank, onError, onNotice, onNext }
         <p className="g-hint">AI drafts you have not accepted are not part of the rubric, so they are not in the file.</p>
       )}
 
-      {editable && (
+      {editable && canDraft && (
         <>
           <h4>Let the AI fill gaps</h4>
           <label className="g-check">
@@ -1014,8 +1026,10 @@ export function RubricStep({ bank, runCount, onBank, onError, onNotice, onNext }
             />
             {bank.check.rubric_state === "none" && !proposals.has(SHARED) && !drafting && (
               <p className="g-callout">
-                A rubric is required. Write its items below, or, under "More options", add a rubric file or paste a
-                solution or your grading notes for the AI to draft from.
+                {canDraft
+                  ? 'A rubric is required. Write its items below, or, under "More options", add a rubric file or ' +
+                    "paste a solution or your grading notes for the AI to draft from."
+                  : 'A rubric is required. Write its items below, or add a rubric file under "More options".'}
               </p>
             )}
             {!drafting && missing.length > 0 && (
@@ -1043,7 +1057,8 @@ export function RubricStep({ bank, runCount, onBank, onError, onNotice, onNext }
               <p className="g-callout">
                 {listed(byHand)} {byHand.length === 1 ? "has" : "have"} no rubric yet. Write the items by hand, or copy
                 them from a version that has one.
-                {byHand.some((id) => ai.needs_text.includes(id)) &&
+                {canDraft &&
+                  byHand.some((id) => ai.needs_text.includes(id)) &&
                   " The AI can draft them too, once the problem text is filled in."}
               </p>
             )}
