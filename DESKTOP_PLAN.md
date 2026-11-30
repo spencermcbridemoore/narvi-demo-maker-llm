@@ -81,8 +81,9 @@ check in Phase 4.
 ## 4. Screens
 
 0. **Settings.** Opens on first launch, then from a gear.
-   - Add a provider: UCF Orion / Portkey (address filled in), Azure OpenAI (endpoint, API version,
-     deployment names), or an OpenAI-compatible server such as vLLM. A key box.
+   - Add a provider: UCF Orion (UCF's gateway, `https://api-gateway.it.ucf.edu/portkey/v1`, filled
+     in), Azure OpenAI (endpoint, API version, deployment names), or an OpenAI-compatible server
+     such as vLLM. A key box.
    - **Test connection**, in three stages: reach the address; check the key is accepted by listing
      the models (free; Portkey's list is grouped by `@group`); one tiny strict-JSON grading call on
      a made-up answer, which also finds out whether the model takes a reasoning effort. Results in
@@ -209,8 +210,9 @@ against the real data.
 7. **Message review:** not every message has to be opened; the instructor confirms after reading,
    and the screen counts how many were opened.
 8. **Export:** one new column, `feedback`, in `<export>_ai.csv`.
-9. **Orion:** Portkey's "do not track" header on every request; the rest waits on UCF IT
-   (section 11).
+9. **Orion:** UCF's gateway (`https://api-gateway.it.ucf.edu/portkey/v1`), where every model group
+   answers (section 11); Portkey's "do not track" header on every request; the rest waits on UCF
+   IT (section 11).
 10. **vLLM:** any reachable OpenAI-compatible address; a warning when it is plain `http`.
 11. **AI rubric drafting:** off in the first version, so only grading and messages call a model.
 12. **Figures:** not in v1. The app says how many figures the export names and that the grader
@@ -219,9 +221,12 @@ against the real data.
 
 ## 11. Open, waiting on others
 
-- UCF IT: when the private gateway (needed for the Azure-backed Orion groups) will work; whether
-  the Orion workspace logs request bodies anyway; whether Orion is approved for student work; the
-  key's usage limit.
+- UCF IT: whether the Orion workspace logs request bodies anyway; whether Orion is approved for
+  student work; the key's usage limit. *Answered 2026-11-30:* UCF's gateway works now, off campus
+  too. It has a valid certificate, every model group answers through it (Azure OpenAI, Azure AI,
+  Claude, the GPU cluster, Gemini), and strict-JSON grading worked there on `gpt-5.4-mini`,
+  Llama 3.3 70B and Claude Haiku 4.5 (one made-up answer each). Portkey's public address still
+  reaches only the Gemini group.
 - A code-signing certificate (UCF, or a paid signing service).
 - How messages reach Canvas: through the same tool that made the export?
 - How an instructor's PC would reach vLLM on the H100s (campus only, an SSH tunnel).
@@ -234,8 +239,9 @@ against the real data.
   OpenAI and vLLM: `Authorization: Bearer`, plain model names. It checks the request's shape and
   its strict `json_schema`, and returns made-up verdicts and failures. Used by the automated tests.
 - A dummy key against the real service: each failure means something different. A connection or
-  certificate error means the address is not reachable (UCF's gateway today); 401 (Portkey code
-  03): reached, bad key; 403 "Public access is disabled": that model group is not on this route;
+  certificate error means the address is not reachable (as UCF's gateway was until late November
+  2026); 401 (Portkey code 03): reached, bad key; 403 "Public access is disabled": that model group
+  is not on this route (Portkey's public address, for every group but Gemini);
   412 (code 04): the usage cap; Cloudflare 1010: the client was blocked by how it identifies
   itself (send a proper, generic User-Agent).
 - A few real replies on the made-up question are recorded, then replayed in tests.

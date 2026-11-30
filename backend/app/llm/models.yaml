@@ -67,13 +67,15 @@ profiles:
       strong: gpt-4o
 
   # UCF's Orion AI Gateway (Portkey), OpenAI-compatible: the key goes as a Bearer token,
-  # models are named "@<provider group>/<model>". Through Portkey's public address only the
-  # @vertex-general (Google Gemini) group answers as of 2026-11-16; the Azure-backed groups
-  # need UCF's private gateway. Not used by the app unless LLM_PROFILE=orion (then set the
+  # models are named "@<provider group>/<model>". Through UCF's own gateway every group
+  # answers (checked 2026-11-30, off campus too): @aoai-general (Azure OpenAI), @aif-general
+  # (Llama, Mistral, Phi), @aif-general-anthropic (Claude), @orion-gpu-cluster (Gemma) and
+  # @vertex-general (Gemini). Portkey's public address (https://api.portkey.ai/v1) reaches
+  # only @vertex-general. Not used by the app unless LLM_PROFILE=orion (then set the
   # ORION_MODEL_* tiers); the grader's batch command uses it with --profile orion --model.
   orion:
     provider: openai_compatible
-    base_url: https://api.portkey.ai/v1
+    base_url: https://api-gateway.it.ucf.edu/portkey/v1
     api_key: env:ORION_API_KEY
     timeout: 180
     tiers:
