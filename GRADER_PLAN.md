@@ -9,6 +9,10 @@ Agreed 2026-10-12. This file is the spec for the work that follows the MVP in
   and a Rubric step for 20 to 36 versions.
 - **Each phase:** ends runnable, with tests, and waits for the owner's OK before the next.
   A fresh branch per phase, one PR per phase into `grader-mvp`.
+- **Desktop grader:** [DESKTOP_PLAN.md](DESKTOP_PLAN.md) (agreed 2026-11-30) builds a Windows
+  desktop version on this code. It carries Phase 3 (settings: a model per task, votes, effort,
+  a sample before the rest) and Phase 5 (feedback: student messages) for the desktop app. For
+  the web app, the phases below stand as written.
 
 ## 1. Where the requirements come from
 
