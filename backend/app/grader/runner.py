@@ -8,6 +8,11 @@ settings is free, and a run interrupted by a restart resumes by starting it agai
 A run starts only when ``rubric.check`` finds nothing that blocks grading, and it is
 stamped with the rubric it used (hash, revision and a copy), so it stays readable
 after the rubric is revised.
+
+The model is the grade role's (or the batch command's choice), unless a host chooses it
+(``MODEL_HOST``: the desktop grader, from its settings); the run records which. A run
+stops once one kind of failure that repeats on every call (a bad key, a used-up key, an
+unknown model) has happened ``failures.STOP_AFTER`` times, with the sentence that says so.
 """
 
 from __future__ import annotations
@@ -17,21 +22,52 @@ import hashlib
 import json
 import time
 import uuid
-from typing import Callable, Literal
+from dataclasses import dataclass, field
+from typing import Any, Callable, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from . import rubric, store
+from . import failures, rubric, store
 from .aggregate import addresses_grader, is_no_answer, quotes_found, resolve
 from .grade import PROMPT_VERSION, build_messages, grade_once, model_name
 from .model import Assessment, Cell, Sample, instance_id, text_fingerprint
 
 INTERRUPTED = "Interrupted by a server restart. Start it again: finished samples are cached."
 
-# Set by a host that has no model to grade with yet (the desktop grader before a model
-# provider is set up, app.desktop): the sentence that refuses a run. None, as in the web
-# app and the CLI: grading uses the grade role's model.
-GRADING_OFF: str | None = None
+@dataclass
+class ChosenModel:
+    """The model a host chose for a run."""
+
+    name: str                                   # recorded on the run; part of the cache key
+    build: Callable[[str], Any]                 # effort -> the chat model, built once per run
+    provider: str = ""                          # who serves it, recorded on the run
+    scrub: Callable[[str], str] = field(default=lambda text: text)   # keys out of error texts
+
+
+class ModelHost(Protocol):
+    """A host that chooses the grading model itself (the desktop grader, app.desktop)."""
+
+    def blocked(self) -> str | None:
+        """The sentence that says why grading cannot start (no provider set up yet), or None."""
+
+    def choose(self) -> ChosenModel:
+        """The model to grade with now. Raises ``rubric.Refusal`` when there is none."""
+
+
+# None, as in the web app and the CLI: grading uses the grade role's model.
+MODEL_HOST: ModelHost | None = None
+
+
+def grading_blocked() -> str | None:
+    """Why this process cannot grade now, or None."""
+    return MODEL_HOST.blocked() if MODEL_HOST is not None else None
+
+
+def current_model_name() -> str:
+    """The name of the model a run started now would use."""
+    if MODEL_HOST is not None:
+        return "" if MODEL_HOST.blocked() else MODEL_HOST.choose().name
+    return model_name()
 
 
 class RunConfig(BaseModel):
@@ -40,6 +76,9 @@ class RunConfig(BaseModel):
     concurrency: int = Field(6, ge=1, le=32)            # simultaneous model calls
     problem_ids: list[str] | None = None                # None = all versions
     max_responses: int | None = Field(None, ge=1)       # per version; None = all
+    # The model and who serves it, when a host chose them (filled in when the run starts).
+    model: str | None = None
+    provider: str | None = None
 
 
 class Run(BaseModel):
@@ -60,6 +99,10 @@ class Run(BaseModel):
     })
     cells: dict[str, Cell] = Field(default_factory=dict)
     error: str | None = None
+    # Who served the model (a host's choice; empty for the grade role's model), and the kind
+    # of failure that stopped the run, if one did (failures.SENTENCES).
+    provider: str = ""
+    stop_kind: str | None = None
     # The rubric this run graded with. Runs saved before this was recorded have none.
     rubric_hash: str = ""
     rubric_revision: int = 0
@@ -75,11 +118,15 @@ class Run(BaseModel):
 
 _RUNS: dict[str, Run] = {}
 _TASKS: dict[str, asyncio.Task] = {}
+_CHOSEN: dict[str, ChosenModel] = {}     # run id -> the host's model, until the run executes
 
 
 def new_run(assessment: Assessment, config: RunConfig) -> Run:
-    if GRADING_OFF:
-        raise rubric.Refusal(GRADING_OFF, kind="no_model")
+    chosen = None
+    if MODEL_HOST is not None:
+        blocked = MODEL_HOST.blocked()
+        if blocked:
+            raise rubric.Refusal(blocked, kind="no_model")
     if assessment.kind != "bank":
         raise rubric.Refusal(rubric.LEGACY_SENTENCE, kind="legacy")
     blockers = rubric.check(assessment)["grade_blockers"]
@@ -89,9 +136,13 @@ def new_run(assessment: Assessment, config: RunConfig) -> Run:
     if not pairs:
         raise rubric.Refusal("There is nothing to grade with these settings.", kind="not_ready")
     answered = [(resp, crit) for resp, crit in pairs if not is_no_answer(resp.text)]
+    if MODEL_HOST is not None:
+        chosen = MODEL_HOST.choose()
+        config = config.model_copy(update={"model": chosen.name, "provider": chosen.provider})
     run = Run(
         id=uuid.uuid4().hex[:12], assessment_id=assessment.id, config=config,
-        model=model_name(), prompt_version=PROMPT_VERSION, started=time.time(),
+        model=chosen.name if chosen else model_name(), provider=chosen.provider if chosen else "",
+        prompt_version=PROMPT_VERSION, started=time.time(),
         total_calls=len(answered) * config.k,
         rubric_hash=assessment.rubric_hash, rubric_revision=assessment.rubric_revision,
         rubric_copy=rubric.rubric_copy(assessment),
@@ -103,6 +154,8 @@ def new_run(assessment: Assessment, config: RunConfig) -> Run:
         if is_no_answer(resp.text):     # decided now: 0, no model call
             resolve(run.cells[iid], no_answer=True)
     _RUNS[run.id] = run
+    if chosen is not None:
+        _CHOSEN[run.id] = chosen
     persist(run)
     return run
 
@@ -160,6 +213,7 @@ def summaries(assessment_id: str | None = None) -> list[dict]:
 
 def delete_run(run_id: str) -> None:
     _RUNS.pop(run_id, None)
+    _CHOSEN.pop(run_id, None)
     store.delete_run(run_id)
 
 
@@ -186,6 +240,10 @@ async def execute(run: Run, assessment: Assessment,
     responses = {r.id: r for r in assessment.responses}
     directed = {rid: addresses_grader(r.text) for rid, r in responses.items()}
     last_save = time.time()
+    chosen = _CHOSEN.pop(run.id, None)
+    scrub = chosen.scrub if chosen else (lambda text: text)
+    model = None
+    repeated: dict[str, int] = {}       # failures that repeat on every call, by kind
 
     async def one(cell: Cell, idx: int) -> None:
         nonlocal last_save
@@ -200,7 +258,12 @@ async def execute(run: Run, assessment: Assessment,
                 sample = Sample(**hit, cached=True)
                 run.cached_calls += 1
             else:
-                sample, usage = await grade_once(msgs, cfg.effort)
+                # The host's model only when there is one: callers that replace grade_once
+                # (tests) keep its old signature.
+                sample, usage = await (grade_once(msgs, cfg.effort) if model is None
+                                       else grade_once(msgs, cfg.effort, model=model))
+                if sample.error:
+                    sample.error = scrub(sample.error)
                 for name, n in usage.items():
                     run.usage[name] = run.usage.get(name, 0) + n
                 if sample.verdict is not None and _kept(run):
@@ -209,6 +272,13 @@ async def execute(run: Run, assessment: Assessment,
             sample.quotes_found = quotes_found(sample.evidence, resp.text)
             if sample.verdict is None:
                 run.failed_calls += 1
+                kind = failures.kind_of(sample.error)
+                if kind:
+                    repeated[kind] = repeated.get(kind, 0) + 1
+                    if repeated[kind] >= failures.STOP_AFTER and run.status == "running":
+                        run.status = "error"
+                        run.stop_kind = kind
+                        run.error = failures.SENTENCES[kind]
             cell.samples.append(sample)
             resolve(cell, directed[resp.id])
             run.done_calls += 1
@@ -219,13 +289,15 @@ async def execute(run: Run, assessment: Assessment,
                 last_save = time.time()
 
     try:
+        if chosen is not None:
+            model = chosen.build(cfg.effort)
         await asyncio.gather(*(one(c, i) for c in run.cells.values() for i in range(cfg.k)
                                if "no_answer" not in c.flags))
         if run.status == "running":
             run.status = "done"
     except Exception as exc:  # unexpected bug, not a model error (those become samples)
         run.status = "error"
-        run.error = f"{type(exc).__name__}: {exc}"[:300]
+        run.error = scrub(f"{type(exc).__name__}: {exc}")[:300]
     finally:
         run.finished = time.time()
         if _kept(run):

@@ -146,13 +146,15 @@ def _usage(raw) -> dict[str, int]:
 
 
 async def grade_once(messages: list[tuple[str, str]], effort: str | None,
-                     attempts: int = 8) -> tuple[Sample, dict[str, int]]:
+                     attempts: int = 8, model=None) -> tuple[Sample, dict[str, int]]:
     """One structured call with backoff on rate limits/timeouts. Never raises.
 
     The backoff (2, 4, 8 ... capped at 60 s) rides out the shared Azure TPM quota:
     a burst of 429s slows the run down instead of losing votes.
+    ``model`` is a chat model chosen by the host (the desktop grader's settings), already
+    set to its effort; without it, the grade role's model (or the batch command's choice).
     """
-    runnable = grading_model(effort).with_structured_output(
+    runnable = (model if model is not None else grading_model(effort)).with_structured_output(
         ItemVerdict, method="json_schema", include_raw=True
     )
     last = "unknown error"

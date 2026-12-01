@@ -32,7 +32,7 @@ from .adapters import (
     load_problem_info, parse_responses, problem_info_csv, read_rubric_yaml,
 )
 from .aggregate import HARD_FLAGS
-from .grade import EFFORTS, PROMPT_VERSION, model_name
+from .grade import EFFORTS, PROMPT_VERSION
 from .model import Assessment, Finding, Text, every_version, text_fingerprint
 
 router = APIRouter(prefix="/grader/api", tags=["grader"])
@@ -157,14 +157,15 @@ async def health():
         except Exception as exc:  # e.g. Azure env vars missing
             return f"unavailable ({type(exc).__name__})"
 
-    # A host may have no model to grade with yet, or not draft at all (the desktop grader):
-    # then no model is built here, and ``grading_off`` is the sentence that says why.
+    # A host may choose the model itself, have none to grade with yet, or not draft at all
+    # (the desktop grader): then ``grading_off`` is the sentence that says why grading
+    # cannot start, and no model is built here.
     return {
         "ok": True, "profile": LLM_PROFILE,
-        "model": "" if runner.GRADING_OFF else name(model_name), "prompt_version": PROMPT_VERSION,
+        "model": name(runner.current_model_name), "prompt_version": PROMPT_VERSION,
         "draft_model": name(draft.model_name), "draft_prompt_version": draft.DRAFT_PROMPT_VERSION,
         "kit": kit_dir() is not None, "efforts": list(EFFORTS), "hard_flags": list(HARD_FLAGS),
-        "drafting": draft.DRAFTING_OFF is None, "grading_off": runner.GRADING_OFF,
+        "drafting": draft.DRAFTING_OFF is None, "grading_off": runner.grading_blocked(),
     }
 
 

@@ -16,7 +16,9 @@ from fastapi.testclient import TestClient
 
 from app.desktop.instance import Instance, Taken, running
 from app.desktop.launcher import Served, bind_local, local_request
-from app.desktop.server import CSP, DRAFTING_OFF, GRADING_OFF, create_app
+from app.desktop import keys
+from app.desktop.routes import NO_PROVIDER
+from app.desktop.server import CSP, DRAFTING_OFF, create_app
 from app.grader import draft, runner, store
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -39,8 +41,10 @@ def grader_state(tmp_path, monkeypatch):
     store.reset_for_tests()
     runner._RUNS.clear()
     monkeypatch.setattr(draft, "DRAFTING_OFF", None)
-    monkeypatch.setattr(runner, "GRADING_OFF", None)
+    monkeypatch.setattr(runner, "MODEL_HOST", None)
+    keys.use(keys.MemoryKeys())     # never the real Credential Manager
     yield tmp_path
+    keys.use(None)
     store.reset_for_tests()
     runner._RUNS.clear()
 
@@ -129,7 +133,7 @@ def test_a_page_that_is_not_built_says_so(grader_state):
 
 def test_grading_waits_for_a_model_provider(window):
     health = window.get("/grader/api/health").json()
-    assert health["grading_off"] == GRADING_OFF and health["model"] == ""
+    assert health["grading_off"] == NO_PROVIDER and health["model"] == ""
     assert health["drafting"] is False and health["draft_model"] == ""
     assert health["profile"]  # whatever LLM_PROFILE says; the launcher sets "desktop"
     bank = window.post("/grader/api/assessments/problem-info",
@@ -139,7 +143,7 @@ def test_grading_waits_for_a_model_provider(window):
     assert attached.status_code == 200 and len(attached.json()["responses"]) == 1
     res = window.post("/grader/api/runs", json={"assessment_id": bank["id"]})
     assert res.status_code == 409
-    assert _detail(res) == GRADING_OFF
+    assert _detail(res) == NO_PROVIDER
     assert window.get(f"/grader/api/runs?assessment_id={bank['id']}").json() == []
 
 
@@ -165,7 +169,7 @@ def test_the_web_app_keeps_drafting_and_grading():
 
     from app.grader.api import router
 
-    assert draft.DRAFTING_OFF is None and runner.GRADING_OFF is None
+    assert draft.DRAFTING_OFF is None and runner.MODEL_HOST is None
     web = FastAPI()
     web.include_router(router)
     health = TestClient(web).get("/grader/api/health").json()

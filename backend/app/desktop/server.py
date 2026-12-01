@@ -13,9 +13,10 @@ The lock:
 The page and its files hold no data. The window opens the page with the token after
 "#", which a browser never sends to a server; the page sends it back as the header.
 
-Grading and drafting are switched off in the grader for now (``configure_grader``):
-grading until a model provider can be set up (Phase 2), drafting for the whole first
-version (decision 11).
+The grader grades with the model chosen in Settings (``routes.DesktopModels``), and says
+"no provider set up yet" until there is one. Drafting is off for the whole first version
+(decision 11). A request body the server cannot read is refused without repeating it,
+so a key typed in Settings never comes back in an error.
 """
 
 from __future__ import annotations
@@ -26,10 +27,12 @@ from pathlib import Path
 from typing import Callable
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import APP_TITLE, VERSION
+from .settings import SettingsFile
 
 TOKEN_HEADER = b"x-grader-token"
 PAGE = "desktop.html"   # the desktop UI's page in the built UI folder (frontend/dist-desktop)
@@ -37,10 +40,6 @@ PAGE = "desktop.html"   # the desktop UI's page in the built UI folder (frontend
 DRAFTING_OFF = (
     "Drafting a rubric with AI is not part of this version of the desktop grader. "
     "Write the items yourself, or upload a rubric file."
-)
-GRADING_OFF = (
-    "Grading needs a model provider. Setting one up comes with the next version of the "
-    "desktop grader."
 )
 
 CSP = "; ".join([
@@ -63,13 +62,14 @@ _SECURITY_HEADERS = [
 ]
 
 
-def configure_grader() -> None:
-    """What the grader may do in this process: no AI drafting, and no grading until a
-    model provider can be set up."""
+def configure_grader(store: SettingsFile) -> None:
+    """What the grader may do in this process: no AI drafting, and grading with the model
+    chosen in Settings."""
     from ..grader import draft, runner
+    from .routes import DesktopModels
 
     draft.DRAFTING_OFF = DRAFTING_OFF
-    runner.GRADING_OFF = GRADING_OFF
+    runner.MODEL_HOST = DesktopModels(store)
 
 
 def _is_page_file(path: str) -> bool:
@@ -142,21 +142,34 @@ not been built. Build them first (GRADER.md, "Desktop grader"), then start it ag
 
 
 def create_app(token: str, port: int, ui_dir: Path | None, *, mode: str = "window",
-               data_folder: str = "", on_show: Callable[[], None] | None = None,
+               data_folder: str = "", settings_folder: Path | str | None = None,
+               on_show: Callable[[], None] | None = None,
                on_quit: Callable[[], None] | None = None) -> Lock:
     """The desktop app, behind the lock. ``mode`` is how it is shown: "window",
-    "browser", or "server" (no window: tests and the smoke check). ``on_show`` brings
-    the window (or the browser) forward; ``on_quit`` stops the app in the browser,
-    which has no window to close."""
+    "browser", or "server" (no window: tests and the smoke check). ``settings_folder``
+    holds settings.json (None: settings in memory only). ``on_show`` brings the window (or
+    the browser) forward; ``on_quit`` stops the app in the browser, which has no window to
+    close."""
     from ..grader.api import router as grader_router
+    from .routes import make_router
 
-    configure_grader()
+    store = SettingsFile(settings_folder)
+    configure_grader(store)
     app = FastAPI(title=APP_TITLE, version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.exception_handler(RequestValidationError)
+    async def unreadable(_request, exc: RequestValidationError):
+        # FastAPI's own answer repeats what was sent, which may hold a key: name the fields only.
+        fields = sorted({str(e.get("loc", ["", "?"])[-1]) for e in exc.errors()})
+        return JSONResponse(status_code=422, content={"detail": {
+            "message": "Some of what was sent could not be read" + (f" ({', '.join(fields)})." if fields else "."),
+            "boxes": []}})
 
     @app.get("/desktop/api/info")
     async def info():
         return {"app": APP_TITLE, "version": VERSION, "mode": mode, "data_folder": data_folder,
-                "can_quit": on_quit is not None and mode == "browser"}
+                "can_quit": on_quit is not None and mode == "browser",
+                "needs_setup": not store.load().providers}
 
     @app.post("/desktop/api/show")
     async def show():
@@ -173,6 +186,7 @@ def create_app(token: str, port: int, ui_dir: Path | None, *, mode: str = "windo
         on_quit()
         return {"quitting": True}
 
+    app.include_router(make_router(store))
     app.include_router(grader_router)
 
     page = ui_dir / PAGE if ui_dir else None

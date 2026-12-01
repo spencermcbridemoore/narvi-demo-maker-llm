@@ -3,6 +3,7 @@
 // default action; everything else sits in a collapsed side box. What an upload is
 // missing is asked for as boxes to fill, never reported as an error.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import { api, itemsFor, type Bank, type BankSummary, type Example, type Health, type Run, type RunSummary } from "./api";
 import {
@@ -79,6 +80,14 @@ export type Shell = {
   dataFolder: string;
   /** Opened in the browser (no window of its own): the page offers "Quit". */
   onQuit?: () => void;
+  /** The desktop's Settings screen, opened from a button in the header. */
+  settings?: (close: () => void, changed: () => void) => ReactNode;
+  /** Open Settings first (no model provider set up yet). */
+  openSettings?: boolean;
+  /** What the Grade step starts with (the desktop's grading settings). */
+  runDefaults?: { k: number; effort: string; concurrency: number };
+  /** Ask before the page is closed while grading runs (in the browser; the window asks itself). */
+  confirmLeave?: boolean;
 };
 
 export default function GraderApp({ shell }: { shell?: Shell } = {}) {
@@ -94,6 +103,7 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
   // so grades can be written back into it. Lost on reload: the Results step asks for the file then.
   const sources = useRef<Record<string, TextFile>>({});
   const [step, setStep] = useState<Step>("problem");
+  const [showSettings, setShowSettings] = useState(!!shell?.openSettings && !!shell?.settings);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const prevStatus = useRef<string | undefined>(undefined);
@@ -120,6 +130,22 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
     const s = loadSession();
     if (s.assessmentId) openBank(s.assessmentId, s.runId).catch(() => saveSession({}));
   }, [openBank]);
+
+  const refreshHealth = useCallback(() => {
+    api.health().then(setHealth).catch(() => undefined);
+  }, []);
+
+  // In the browser, closing the tab while grading runs asks first (the window asks itself).
+  const grading = run?.status === "running";
+  useEffect(() => {
+    if (!shell?.confirmLeave || !grading) return;
+    const ask = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [shell?.confirmLeave, grading]);
 
   const refreshBank = useCallback((id: string) => {
     Promise.all([api.getBank(id), api.listRuns(id)])
@@ -221,6 +247,15 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
             DemoBuilder ↗
           </a>
         )}
+        {shell?.settings && (
+          <button
+            className={"g-ghost small g-settings-button" + (showSettings ? " active" : "")}
+            onClick={() => setShowSettings((v) => !v)}
+            aria-pressed={showSettings}
+          >
+            ⚙ Settings
+          </button>
+        )}
         {shell?.onQuit && (
           <button className="g-ghost small g-quit" onClick={shell.onQuit}>
             Quit the grader
@@ -239,6 +274,10 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
           <button onClick={() => setNotice(null)}>OK</button>
         </div>
       )}
+      {showSettings && shell?.settings ? (
+        <main className="g-main">{shell.settings(() => setShowSettings(false), refreshHealth)}</main>
+      ) : (
+      <>
       <nav className="g-steps">
         {STEPS.map((s) => (
           <button
@@ -306,6 +345,8 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
             bank={bank}
             health={health}
             run={mine}
+            defaults={shell?.runDefaults}
+            onSettings={shell?.settings ? () => setShowSettings(true) : undefined}
             onError={setError}
             onStarted={onStarted}
             onRunUpdate={setRun}
@@ -332,6 +373,8 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
           />
         )}
       </main>
+      </>
+      )}
     </div>
   );
 }
@@ -722,6 +765,8 @@ function GradeStep({
   bank,
   health,
   run,
+  defaults,
+  onSettings,
   onError,
   onStarted,
   onRunUpdate,
@@ -731,15 +776,17 @@ function GradeStep({
   bank: Bank;
   health: Health | null;
   run: Run | null;
+  defaults?: { k: number; effort: string; concurrency: number };
+  onSettings?: () => void;
   onError: (m: string) => void;
   onStarted: (r: Run) => void;
   onRunUpdate: (r: Run) => void;
   onResults: () => void;
   onGo: (s: Step) => void;
 }) {
-  const [k, setK] = useState(3);
-  const [effort, setEffort] = useState("minimal");
-  const [concurrency, setConcurrency] = useState(6);
+  const [k, setK] = useState(defaults?.k ?? 3);
+  const [effort, setEffort] = useState(defaults?.effort ?? "minimal");
+  const [concurrency, setConcurrency] = useState(defaults?.concurrency ?? 6);
   const [maxResponses, setMaxResponses] = useState("");
   const [busy, setBusy] = useState(false);
   const running = run?.status === "running";
@@ -829,7 +876,16 @@ function GradeStep({
       <section className="g-card">
         <h2>Grade</h2>
         {health?.grading_off ? (
-          <p className="g-callout">{health.grading_off}</p>
+          <>
+            <p className="g-callout">{health.grading_off}</p>
+            {onSettings && (
+              <div className="g-row">
+                <button className="g-primary" onClick={onSettings}>
+                  Open Settings
+                </button>
+              </div>
+            )}
+          </>
         ) : blockers.length > 0 ? (
           <>
             <p className="g-callout">Grading cannot start yet.</p>

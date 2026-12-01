@@ -6,10 +6,13 @@ Picks a free port on 127.0.0.1 and a launch token, starts the local API in a thr
 opens the grader's window on it (pywebview, on Edge WebView2). Closing the window stops
 the server. Without WebView2, or with --browser, the default browser opens instead, and
 the page offers "Quit". Starting the grader again while it runs brings the running copy
-forward instead of starting a second one.
+forward instead of starting a second one. While grading runs, the PC is kept awake, and
+closing the window asks first.
 
 --no-open is for development: it serves the grader for a browser you open yourself, and
-prints the address to open, launch token included. --port picks the port.
+prints the address to open, launch token included. --port picks the port. --memory-keys
+keeps keys in memory only (development and demos: Windows Credential Manager is left alone,
+and keys are gone when the grader stops).
 
 --smoke-test checks a built app from end to end: it opens the window, waits until the
 page has loaded and has reached the API with its token, checks that the API refuses a
@@ -38,6 +41,11 @@ from .home import Home, prepare
 from .instance import Instance, Taken, running
 
 log = logging.getLogger("grader.desktop")
+
+CLOSE_WHILE_GRADING = (
+    "Grading is still running. If you close the grader now, it stops; the answers graded so far "
+    "are kept, and starting the run again later costs only the rest.\n\nClose the grader anyway?"
+)
 
 # The WebView2 runtime's id under EdgeUpdate (Microsoft's documented way to find it).
 WEBVIEW2_CLIENT = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
@@ -127,10 +135,80 @@ def local_request(port: int, path: str, token: str | None, method: str = "GET") 
         return exc.code
 
 
+def grading_now() -> bool:
+    """Whether a run is grading in this process."""
+    try:
+        from ..grader import runner
+    except Exception:
+        return False
+    return runner.is_running()
+
+
+class KeepAwake:
+    """Keeps the PC from going to sleep while grading runs (the screen may still turn off).
+    Windows ties the request to the thread that makes it, so one thread of its own makes
+    it, checks every few seconds, and lets go when grading ends or the grader stops."""
+
+    ES_CONTINUOUS = 0x80000000
+    ES_SYSTEM_REQUIRED = 0x00000001
+
+    def __init__(self, busy=grading_now, every: float = 5.0):
+        self.busy = busy
+        self.every = every
+        self.stopping = threading.Event()
+        self.thread = threading.Thread(target=self._loop, name="keep-awake", daemon=True)
+        self.awake = False
+
+    def _set(self, awake: bool) -> None:
+        if awake == self.awake:
+            return
+        self.awake = awake
+        if os.name != "nt":
+            return
+        import ctypes
+
+        flags = self.ES_CONTINUOUS | (self.ES_SYSTEM_REQUIRED if awake else 0)
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+
+    def _loop(self) -> None:
+        try:
+            while not self.stopping.is_set():
+                self._set(bool(self.busy()))
+                self.stopping.wait(self.every)
+        finally:
+            self._set(False)
+
+    def start(self) -> "KeepAwake":
+        self.thread.start()
+        return self
+
+    def stop(self) -> None:
+        self.stopping.set()
+        self.thread.join(timeout=5)
+
+
+def _confirm_close(window) -> bool:
+    """Ask before the window closes while grading runs. True: close."""
+    if not grading_now():
+        return True
+    try:
+        return bool(window.create_confirmation_dialog(APP_TITLE, CLOSE_WHILE_GRADING))
+    except Exception:
+        if os.name != "nt":
+            return True
+        import ctypes
+
+        # MB_OKCANCEL | MB_ICONWARNING; IDOK = 1
+        return ctypes.windll.user32.MessageBoxW(None, CLOSE_WHILE_GRADING, APP_TITLE, 0x01 | 0x30) == 1
+
+
 def _log_to(home: Home) -> None:
+    from .keys import ScrubLogs
+
     handler = logging.handlers.RotatingFileHandler(
         home.logs / "desktop.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    handler.addFilter(ScrubLogs())      # no key in the log, whatever wrote the line
     root = logging.getLogger()
     root.addHandler(handler)
     root.setLevel(logging.WARNING)
@@ -178,6 +256,9 @@ def _window(url: str, home: Home, port: int, token: str, smoke: bool, shown: dic
     window = webview.create_window(APP_TITLE, url, width=1280, height=860, min_size=(900, 600),
                                    text_select=True, zoomable=True)
     shown["window"] = window
+    if not smoke:
+        # Returning False keeps the window open.
+        window.events.closing += lambda: _confirm_close(window)
     result = {"code": 0}
 
     def smoke_check() -> None:
@@ -204,9 +285,16 @@ def _window(url: str, home: Home, port: int, token: str, smoke: bool, shown: dic
                 log.error("smoke test: the lock answered %s without the token and %s with it",
                           without, with_token)
                 return
+            # The key store loads (nothing is written): its Windows backend and what it needs
+            # were bundled.
+            from keyring.backends.Windows import WinVaultKeyring
+
+            if WinVaultKeyring.priority <= 0:
+                log.error("smoke test: Windows Credential Manager is not available to the grader")
+                return
             result["code"] = 0
             log.info("smoke test passed: the page loaded and reached the API with its token; "
-                     "a request without the token was refused")
+                     "a request without the token was refused; the key store loads")
         except Exception:
             log.exception("smoke test failed")
         finally:
@@ -245,9 +333,10 @@ def _run(args, home: Home, instance: Instance) -> int:
     from .server import create_app      # only now: the grader must not be imported before prepare()
 
     app = create_app(token, port, ui_dir(), mode=mode, data_folder=str(home.root),
-                     on_show=on_show, on_quit=quit_requested.set)
+                     settings_folder=home.root, on_show=on_show, on_quit=quit_requested.set)
     served = Served(app, sock)
     served.start()
+    awake = KeepAwake().start()
     instance.publish(port, token)
     log.info("%s %s listening on 127.0.0.1:%d (%s)", APP_TITLE, VERSION, port, mode)
     try:
@@ -271,6 +360,7 @@ def _run(args, home: Home, instance: Instance) -> int:
             pass
         return 0
     finally:
+        awake.stop()
         served.stop()
 
 
@@ -288,12 +378,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-open", action="store_true",
                     help="development: serve for a browser you open yourself, and print its address")
     ap.add_argument("--port", type=int, default=0, help="development: the port (default: any free one)")
+    ap.add_argument("--memory-keys", action="store_true",
+                    help="development: keep keys in memory only, not in Windows Credential Manager")
     args = ap.parse_args(argv)
     if args.smoke_test:
         sys.stdout = open(os.devnull, "w")      # no console lines from a check
 
     home = prepare(args.data_dir)
     _log_to(home)
+    if args.memory_keys:
+        from . import keys
+
+        keys.use(keys.MemoryKeys())
     log.info("%s %s starting; data folder %s", APP_TITLE, VERSION, home.root)
     instance = Instance(home.root)
     try:

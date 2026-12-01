@@ -16,5 +16,8 @@ openai==2.43.0
 # TLS through the Windows trust store (antivirus that scans HTTPS, campus proxies).
 truststore>=0.10,<1.0
 
+# Provider keys in Windows Credential Manager (app/desktop/keys.py).
+keyring==25.7.0
+
 # --- the window (Edge WebView2 on Windows) ---
 pywebview==6.2.1
