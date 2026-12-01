@@ -193,6 +193,10 @@ def test_prices_match_whole_model_names_only():
     assert [bool(batch.REASONING.match(m)) for m in ("gpt-5-nano", "gpt-5-chat", "gpt-6-luna", "o4-mini",
                                                        "gpt-4.1-nano", "claude-haiku-4-5")] == \
         [True, False, True, True, False, False]
+    # An Orion name is judged by the model's own name, without its group.
+    assert [batch.takes_reasoning(m) for m in ("@aoai-general/gpt-5.4-mini", "@aoai-general/gpt-4.1",
+                                               "@aif-general-anthropic/claude-haiku-4-5-20251001",
+                                               "gpt-5-mini")] == [True, False, False, True]
 
 
 @needs_node
@@ -235,6 +239,12 @@ def test_another_model_grades_into_its_own_folder(tmp_path, monkeypatch):
     report = json.loads((out / "Pkg" / "Exam A" / "Some question" / "orion-gemini-2.5-flash" / "report.json")
                         .read_text(encoding="utf-8"))
     assert report["model"] == "@vertex-general/gemini-2.5-flash" and report["price"] == list(batch.PRICES["gemini-2.5-flash"])
+    # An Orion GPT model takes a reasoning effort under --reasoning auto, as on Azure.
+    calls.clear()
+    assert batch.main([str(q), "--out", str(out), "--figures", "text", "--k", "1", "--profile", "orion",
+                       "--model", "@aoai-general/gpt-5.4-mini"]) == 0
+    assert built[-1] == ("@aoai-general/gpt-5.4-mini", True, "orion") and len(calls) == 6
+    assert (out / "Pkg" / "Exam A" / "Some question" / "orion-gpt-5.4-mini-minimal" / "report.json").exists()
 
 
 @needs_node

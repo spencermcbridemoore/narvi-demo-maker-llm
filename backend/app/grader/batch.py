@@ -77,8 +77,13 @@ PRICES = {
     "gemini-2.5-pro": (1.25, 0.125, 10.0),
 }
 # Models that take a reasoning effort, when --reasoning is auto. Anything else (gpt-4.1,
-# gpt-4o, gpt-5-chat and most non-OpenAI models) is called without one.
+# gpt-4o, gpt-5-chat and most non-OpenAI models) is called without one. Matched against the
+# model's own name, without an Orion group ("@aoai-general/gpt-5.4-mini" -> gpt-5.4-mini).
 REASONING = re.compile(r"^(gpt-5(?!-chat)|gpt-6|o\d)", re.I)
+
+
+def takes_reasoning(model: str) -> bool:
+    return bool(REASONING.match(model.rsplit("/", 1)[-1]))
 OUT_GUESS = 200          # output tokens per call assumed by --estimate before anything is measured
 PREPARE = REPO_ROOT / "frontend" / "scripts" / "prepare_explanations.mjs"
 
@@ -698,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
     if not path.exists():
         ap.error(f"{path} does not exist")
     if args.model:
-        reasoning = args.reasoning == "yes" or (args.reasoning == "auto" and bool(REASONING.match(args.model)))
+        reasoning = args.reasoning == "yes" or (args.reasoning == "auto" and takes_reasoning(args.model))
         grade.use_model(args.model, reasoning=reasoning, profile=args.profile or None)
         if not args.label:
             short = args.model.rsplit("/", 1)[-1]          # "@vertex-general/gemini-2.5-flash" -> gemini-2.5-flash

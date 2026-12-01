@@ -66,6 +66,19 @@ _TEXT_LIMIT = 1500          # characters in one drafted statement
 _CONTEXT_LIMIT = 12_000     # characters of the versions' problem texts shown for a shared rubric
 _CONCURRENCY = 3            # simultaneous model calls of one draft
 
+# Set by a host that does not draft with AI (the desktop grader's first version,
+# app.desktop): the sentence that refuses drafting. Then nothing can be drafted
+# (``options`` offers nothing) and every way in is refused with that sentence.
+# None, as in the web app: drafting is on.
+DRAFTING_OFF: str | None = None
+
+
+def require_drafting() -> None:
+    """Refuse when this process does not draft with AI."""
+    if DRAFTING_OFF:
+        raise rubric.Refusal(DRAFTING_OFF, kind="drafting_off")
+
+
 _PROMPTS = Path(__file__).parent / "prompts"
 SYSTEM_TEMPLATE = (_PROMPTS / "draft_system.txt").read_text(encoding="utf-8").strip()
 TEMPLATES = {
@@ -279,6 +292,8 @@ def drafting_model(effort: str | None = None):
 
 
 def model_name() -> str:
+    if DRAFTING_OFF:
+        return ""
     m = get_model(Role.RUBRIC)
     return (getattr(m, "deployment_name", None) or getattr(m, "model_name", None)
             or getattr(m, "model", None) or type(m).__name__)
@@ -582,7 +597,18 @@ def options(bank: Assessment, example_id: str = "") -> dict:
                     (needs "let the AI fill gaps")
     from_material   no rubric yet: SHARED; own rubrics: versions without one
     needs_text      versions without a problem text
+
+    With drafting off (``DRAFTING_OFF``) nothing can be drafted: only ``shared`` and
+    ``needs_text`` keep their values.
     """
+    out = _options(bank, example_id)
+    if DRAFTING_OFF:
+        out.update(own_wording=[], example="", from_example=[], carry_over=[], elaborate=[],
+                   from_text=[], from_material=[])
+    return out
+
+
+def _options(bank: Assessment, example_id: str = "") -> dict:
     out: dict = {"shared": False, "own_wording": [], "example": "", "from_example": [],
                  "carry_over": [], "elaborate": [], "from_text": [], "from_material": [],
                  "needs_text": []}
@@ -873,7 +899,9 @@ def plan(bank: Assessment, mode: str, problem_ids: list[str] | None = None,
          example_id: str = "") -> tuple[list[Call], list[dict]]:
     """The model calls a draft request comes to, and the versions it has to skip, each
     with the reason. Pasted material is read from ``bank.material``. Raises
-    ``rubric.Refusal`` when the rubric is locked, or when nothing can be drafted."""
+    ``rubric.Refusal`` when the rubric is locked, when nothing can be drafted, or when
+    this process does not draft."""
+    require_drafting()
     rubric.require_draft(bank)
     if mode == "example":
         return _plan_example(bank, problem_ids, example_id)
@@ -921,7 +949,8 @@ def set_material(bank: Assessment, material: str) -> None:
 
 def new_bank(material: str, name: str = "") -> Assessment:
     """A draft bank for pasted material: one empty version, waiting for the AI's draft
-    of its problem text and of the rubric."""
+    of its problem text and of the rubric. Refused when this process does not draft."""
+    require_drafting()
     bank = Assessment(
         name=(name or "").strip() or "Pasted problem", source="paste", kind="bank",
         rubric_version="drafted", problems=[Problem(id="v1")],

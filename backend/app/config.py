@@ -11,8 +11,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 # Use the operating system's trust store for TLS verification. This machine sits
 # behind a TLS-intercepting proxy whose root CA is in the Windows store but NOT in
 # certifi's bundle — without this, outbound HTTPS (e.g. Azure OpenAI) fails with
@@ -32,7 +30,12 @@ BACKEND_DIR = APP_DIR.parent                        # backend
 REPO_ROOT = BACKEND_DIR.parent                      # repo root
 
 # Load the repo-root .env (if present). Values already in the environment win.
-load_dotenv(REPO_ROOT / ".env")
+# The desktop grader (app.desktop) sets GRADER_DESKTOP=1 and never reads it: its keys
+# live in the Windows credential store, never in a file.
+if os.getenv("GRADER_DESKTOP") != "1":
+    from dotenv import load_dotenv
+
+    load_dotenv(REPO_ROOT / ".env")
 
 # --- Paths ---------------------------------------------------------------
 DATA_DIR = APP_DIR / "data"

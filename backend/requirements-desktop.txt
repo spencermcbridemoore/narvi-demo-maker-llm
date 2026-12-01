@@ -1,0 +1,20 @@
+# The desktop grader (backend/app/desktop, DESKTOP_PLAN.md): only what the grader and its
+# window need, in a virtual environment of its own (.venv-desktop at the repository root).
+# No LangGraph, CopilotKit or pandas. Pins match requirements.txt where both list a package.
+
+# --- the local server and the grader ---
+fastapi==0.137.2
+uvicorn==0.49.0
+PyYAML>=6.0,<7.0
+
+# The model client, pinned to the versions the batch tool's model comparisons ran on
+# (the main .venv), so the desktop calls models exactly as those runs did.
+langchain-core==1.4.8
+langchain-openai==1.3.2
+openai==2.43.0
+
+# TLS through the Windows trust store (antivirus that scans HTTPS, campus proxies).
+truststore>=0.10,<1.0
+
+# --- the window (Edge WebView2 on Windows) ---
+pywebview==6.2.1

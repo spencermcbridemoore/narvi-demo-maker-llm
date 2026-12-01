@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:desktop": "tsc -b && vite build --config vite.desktop.config.ts --mode desktop",
     "typecheck": "tsc -b",
     "test": "vitest run",
     "preview": "vite preview"

@@ -34,6 +34,42 @@ of git and out of Docker images):
 grader_kit/rubric_grader_handoff/data/instances.csv
 ```
 
+## Desktop grader (in progress)
+
+The same grader as a Windows app that runs entirely on the instructor's PC: its own
+window, a local server that only that window can use, and the data in
+`%LOCALAPPDATA%\RubricGrader`. The plan and its phases are in
+[DESKTOP_PLAN.md](DESKTOP_PLAN.md). Phase 1 is the shell: loading the files and the rubric
+step work as in the web app; grading waits for Phase 2 (model providers), and AI drafting
+is off.
+
+Build it (Windows PowerShell 5.1, in the repository folder; it needs Python 3.12 through
+the `py` launcher, and Node 22):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ".\desktop\build.ps1"
+```
+
+It ends with `Smoke test passed.`, then `Built:` with the path of
+`desktop\dist\RubricGrader\RubricGrader.exe`, and `Zip:` with the zip to hand on. Start
+the built app (the same terminal):
+
+```powershell
+& ".\desktop\dist\RubricGrader\RubricGrader.exe"
+```
+
+Its window opens; closing it stops the grader, and starting it again while it runs
+brings the running window forward. From the source tree, after one build (the
+`.venv-desktop` environment and the built screens are then in place):
+
+```powershell
+& ".\.venv-desktop\Scripts\python.exe" ".\desktop\run.py"
+```
+
+`--browser` opens the default browser instead of the window, and `--data-dir` another
+data folder. For development, the `desktop` entry in `.claude/launch.json` serves it on
+port 8766 for a browser you open yourself, with its data in `scratch\desktop-dev`.
+
 ## Flow
 
 Each step shows one default action. Everything else is in its side box: an options
@@ -280,11 +316,14 @@ cd backend
   gpt-4o and open models do not). o4-mini and gpt-6 reject `minimal`: use `--effort low`.
   Checked on made-up data (2026-11-15): the OpenAI models, Llama, DeepSeek and gpt-oss work;
   Phi-4 and Mistral lack strict JSON output, and Claude needs Anthropic's own API.
-- `--profile orion --model @vertex-general/<model>` grades through UCF's Orion gateway
-  (Portkey, `ORION_API_KEY` in `.env`; the `orion` profile in `backend/app/llm/models.yaml`).
-  Through Portkey's public address only the Gemini (`@vertex-general`) models answer; the
-  Azure-backed groups need UCF's private gateway. Keys can have a usage limit: a run that
-  hits it fails fast ("Usage Limit Exceeded"), and its successful answers stay cached.
+- `--profile orion --model @<group>/<model>` grades through UCF's Orion gateway
+  (`https://api-gateway.it.ucf.edu/portkey/v1`, Portkey; `ORION_API_KEY` in `.env`; the
+  `orion` profile in `backend/app/llm/models.yaml`). Every group answers there (checked
+  2026-11-30, off campus too): `@aoai-general` (Azure OpenAI, e.g. `gpt-5.4-mini`),
+  `@aif-general` (Llama, Mistral, Phi), `@aif-general-anthropic` (Claude), `@orion-gpu-cluster`
+  (Gemma) and `@vertex-general` (Gemini). Portkey's public address reaches only
+  `@vertex-general`. Keys can have a usage limit: a run that hits it fails fast ("Usage Limit
+  Exceeded"), and its successful answers stay cached.
 
 ## Deploy (alongside DemoBuilder, same instance)
 

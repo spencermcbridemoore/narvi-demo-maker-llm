@@ -1,5 +1,6 @@
 // Typed client for the grader API (backend/app/grader/api.py, mounted at /grader/api).
 import { BACKEND_URL } from "../config";
+import { download } from "./csv";
 
 /** One version of the bank's problem. */
 export type Problem = { id: string; text: string; instructions: string };
@@ -242,6 +243,10 @@ export type Health = {
   kit: boolean;
   efforts: string[];
   hard_flags: string[];
+  /** False where the server does not draft with AI (the desktop grader's first version). */
+  drafting?: boolean;
+  /** Why grading cannot start on this server (the desktop grader before a model provider is set up). */
+  grading_off?: string | null;
 };
 export type Example = {
   id: string;
@@ -298,12 +303,42 @@ export class ApiError extends Error {
 
 const BASE = `${BACKEND_URL}/grader/api`;
 
+// The desktop grader (src/desktop) sends its launch token with every request: its local
+// server refuses requests without it. The web app sends nothing extra.
+let launchHeaders: Record<string, string> = {};
+export function setLaunchToken(token: string) {
+  launchHeaders = { "X-Grader-Token": token };
+}
+/** The headers every request to the desktop grader's server needs (none in the web app). */
+export const authHeaders = (): Record<string, string> => ({ ...launchHeaders });
+
+/**
+ * Save a file the grader serves (a CSV download). The web app follows a plain link. The
+ * desktop grader's requests need the launch token, which a link cannot carry, so there
+ * the file is fetched and saved from the page.
+ */
+export async function saveServedFile(url: string, fallbackName: string): Promise<void> {
+  if (!launchHeaders["X-Grader-Token"]) {
+    window.location.assign(url);
+    return;
+  }
+  let res: Response;
+  try {
+    res = await fetch(url, { headers: launchHeaders });
+  } catch {
+    throw new ApiError("The grader could not be reached. Check that it is running, then try again.");
+  }
+  if (!res.ok) throw new ApiError("The file could not be made. Please try again.");
+  const named = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "");
+  download(named?.[1] ?? fallbackName, await res.text());
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${BASE}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+      headers: { "Content-Type": "application/json", ...launchHeaders, ...(init?.headers ?? {}) },
     });
   } catch {
     throw new ApiError("The grader could not be reached. Check that it is running, then try again.");
