@@ -108,6 +108,9 @@ class Response(BaseModel):
     external_id: str = ""   # the id exactly as uploaded
     version_label: str = ""  # the version exactly as uploaded
     excluded: bool = False  # deliberately left out of grading
+    # A human's grades from the file (rubric_<key> columns): item key -> 0/1. Reference
+    # grades for agreement only; never sent to the model (grade.build_messages).
+    human: dict[str, int] = Field(default_factory=dict)
 
 
 class Finding(BaseModel):

@@ -238,6 +238,7 @@ def desktop(tmp_path, monkeypatch, memory_keys):
     runner._RUNS.clear()
     monkeypatch.setattr(draft, "DRAFTING_OFF", None)
     monkeypatch.setattr(runner, "MODEL_HOST", None)
+    monkeypatch.setattr(runner, "SAMPLE_FIRST", None)
     app = create_app(TOKEN, PORT, None, mode="server", data_folder=str(tmp_path), settings_folder=tmp_path)
     client = TestClient(app, base_url=ORIGIN, headers={"X-Grader-Token": TOKEN})
     replies: list[str] = []
@@ -254,6 +255,12 @@ def desktop(tmp_path, monkeypatch, memory_keys):
     yield client
     store.reset_for_tests()
     runner._RUNS.clear()
+
+
+@pytest.fixture
+def full_runs(desktop, monkeypatch):
+    """Grading everything without a sample round first (the desktop asks for one: Phase 3)."""
+    monkeypatch.setattr(runner, "SAMPLE_FIRST", None)
 
 
 def orion(fake: Fake) -> Provider:
@@ -503,7 +510,7 @@ def _set_up(client, fake, model: str) -> None:
     client.put("/desktop/api/settings/grading", json={"provider_id": "orion", "model": model})
 
 
-def test_a_run_grades_with_the_chosen_model(desktop, fake, memory_keys):
+def test_a_run_grades_with_the_chosen_model(desktop, full_runs, fake, memory_keys):
     _set_up(desktop, fake, "@aoai-general/gpt-5.4-mini")
     aid = _bank(desktop)
     with desktop:       # the run is an asyncio task: keep the app's loop running
@@ -528,7 +535,7 @@ def test_a_run_grades_with_the_chosen_model(desktop, fake, memory_keys):
     _no_key_anywhere(desktop.root, *desktop.replies)
 
 
-def test_a_run_stops_at_the_usage_limit_and_keeps_its_answers(desktop, fake, memory_keys):
+def test_a_run_stops_at_the_usage_limit_and_keeps_its_answers(desktop, full_runs, fake, memory_keys):
     _set_up(desktop, fake, "@aoai-general/gpt-4.1")
     aid = _bank(desktop)
     fake.limit_after = 2
@@ -550,7 +557,7 @@ def test_a_run_stops_at_the_usage_limit_and_keeps_its_answers(desktop, fake, mem
     _no_key_anywhere(desktop.root, *desktop.replies)
 
 
-def test_a_run_with_a_bad_key_stops_with_a_sentence(desktop, fake, memory_keys):
+def test_a_run_with_a_bad_key_stops_with_a_sentence(desktop, full_runs, fake, memory_keys):
     _set_up(desktop, fake, "@aoai-general/gpt-4.1")
     memory_keys.keys["orion"] = BAD_KEY
     keys.remember(BAD_KEY)
@@ -570,7 +577,7 @@ def test_a_run_with_a_bad_key_stops_with_a_sentence(desktop, fake, memory_keys):
 
 @pytest.mark.parametrize("model, kind", [("@private-group/gpt-5.4", "private_route"),
                                          ("@aoai-general/nope", "unknown_model")])
-def test_other_repeated_failures_stop_a_run(desktop, fake, memory_keys, model, kind):
+def test_other_repeated_failures_stop_a_run(desktop, full_runs, fake, memory_keys, model, kind):
     _set_up(desktop, fake, model)
     aid = _bank(desktop)
     with desktop:

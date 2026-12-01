@@ -42,6 +42,11 @@ DRAFTING_OFF = (
     "Write the items yourself, or upload a rubric file."
 )
 
+SAMPLE_FIRST = (
+    "Grade a sample first: the rubric as it is now has not had a sample round yet. Open the Sample "
+    "step, grade a few answers, and check the AI's reasons before grading everything."
+)
+
 CSP = "; ".join([
     "default-src 'self'",
     "script-src 'self'",
@@ -63,13 +68,14 @@ _SECURITY_HEADERS = [
 
 
 def configure_grader(store: SettingsFile) -> None:
-    """What the grader may do in this process: no AI drafting, and grading with the model
-    chosen in Settings."""
+    """What the grader may do in this process: no AI drafting, grading with the model chosen
+    in Settings, and grading everything only after a sample round of the current rubric."""
     from ..grader import draft, runner
     from .routes import DesktopModels
 
     draft.DRAFTING_OFF = DRAFTING_OFF
     runner.MODEL_HOST = DesktopModels(store)
+    runner.SAMPLE_FIRST = SAMPLE_FIRST
 
 
 def _is_page_file(path: str) -> bool:

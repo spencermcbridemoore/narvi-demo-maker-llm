@@ -42,6 +42,7 @@ def grader_state(tmp_path, monkeypatch):
     runner._RUNS.clear()
     monkeypatch.setattr(draft, "DRAFTING_OFF", None)
     monkeypatch.setattr(runner, "MODEL_HOST", None)
+    monkeypatch.setattr(runner, "SAMPLE_FIRST", None)
     keys.use(keys.MemoryKeys())     # never the real Credential Manager
     yield tmp_path
     keys.use(None)

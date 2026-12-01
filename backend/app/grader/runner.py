@@ -57,6 +57,11 @@ class ModelHost(Protocol):
 # None, as in the web app and the CLI: grading uses the grade role's model.
 MODEL_HOST: ModelHost | None = None
 
+# Set by a host where grading everything waits for a sample round of the current rubric
+# (the desktop grader, decision 2): the sentence that refuses a full run until then. None,
+# as in the web app and the CLI: no such stop.
+SAMPLE_FIRST: str | None = None
+
 
 def grading_blocked() -> str | None:
     """Why this process cannot grade now, or None."""
@@ -79,6 +84,11 @@ class RunConfig(BaseModel):
     # The model and who serves it, when a host chose them (filled in when the run starts).
     model: str | None = None
     provider: str | None = None
+    # "sample": a sample round of the answers named in response_ids (sample.pick, with its
+    # seed); "full": every answer (narrowed only by problem_ids and max_responses).
+    kind: Literal["full", "sample"] = "full"
+    response_ids: list[str] | None = None
+    seed: int | None = None
 
 
 class Run(BaseModel):
@@ -132,7 +142,11 @@ def new_run(assessment: Assessment, config: RunConfig) -> Run:
     blockers = rubric.check(assessment)["grade_blockers"]
     if blockers:
         raise rubric.Refusal("Grading cannot start yet.", boxes=blockers, kind="not_ready")
-    pairs = assessment.instances(config.problem_ids, config.max_responses)
+    if config.kind == "sample" and not config.response_ids:
+        raise rubric.Refusal("A sample round needs its answers.", kind="not_ready")
+    if SAMPLE_FIRST and config.kind == "full" and not has_sample_round(assessment):
+        raise rubric.Refusal(SAMPLE_FIRST, kind="sample_first")
+    pairs = select_pairs(assessment, config)
     if not pairs:
         raise rubric.Refusal("There is nothing to grade with these settings.", kind="not_ready")
     answered = [(resp, crit) for resp, crit in pairs if not is_no_answer(resp.text)]
@@ -209,6 +223,48 @@ def summaries(assessment_id: str | None = None) -> list[dict]:
             out.append(head)
     # By start time, not by file time: deciding a grade on an older run rewrites its file.
     return sorted(out, key=lambda head: head.get("started") or 0, reverse=True)
+
+
+def select_pairs(assessment: Assessment, config: RunConfig) -> list:
+    """The (response, item) pairs a run with this config grades."""
+    pairs = assessment.instances(config.problem_ids, config.max_responses)
+    if config.response_ids is not None:
+        named = set(config.response_ids)
+        pairs = [(resp, crit) for resp, crit in pairs if resp.id in named]
+    return pairs
+
+
+def estimate(assessment: Assessment, config: RunConfig) -> dict:
+    """How many model calls a run with this config makes, and how many of them the cache
+    already answers (for the model a run started now would use)."""
+    pairs = select_pairs(assessment, config)
+    answered = [(resp, crit) for resp, crit in pairs if not is_no_answer(resp.text)]
+    calls = len(answered) * config.k
+    try:
+        model = current_model_name()
+    except Exception:
+        model = ""
+    cached = 0
+    if model:
+        cache = store.cache()
+        problems = {p.id: p for p in assessment.problems}
+        for resp, crit in answered:
+            msgs = build_messages(problems[resp.problem_id], crit, resp)
+            cached += sum(cache.get(cache_key(msgs, config.effort, i, model)) is not None
+                          for i in range(config.k))
+    return {"answers": len({resp.id for resp, _ in pairs}), "grades": len(pairs), "calls": calls,
+            "cached": cached, "new": calls - cached, "model": model}
+
+
+def sample_rounds(assessment_id: str) -> list[dict]:
+    """The bank's sample rounds, newest first (run summaries)."""
+    return [h for h in summaries(assessment_id) if (h.get("config") or {}).get("kind") == "sample"]
+
+
+def has_sample_round(assessment: Assessment) -> bool:
+    """Whether the rubric as it is now has had a finished sample round."""
+    return any(h.get("status") == "done" and h.get("rubric_hash") == assessment.rubric_hash
+               for h in sample_rounds(assessment.id))
 
 
 def delete_run(run_id: str) -> None:

@@ -469,7 +469,14 @@ export function planFor(files: Chosen[]): Plan {
 export type PreparedExplanations = Prepared & {
   versionsCsv: string; // problem_id, problem_text: one row per ItemID
   versions: number;
+  /** The items a human graded in the file (its rubric_<key> columns), and how many answers carry grades. */
+  humanItems: string[];
+  humanRows: number;
 };
+
+// rubric_1 .. rubric_N: a human's grades in a graded export (not rubric_item, a rubric column).
+// The same rule as the server's (backend adapters._HUMAN).
+const HUMAN_COL = /^rubric_?(?!(?:items?|text|version)$)([a-z0-9]+)$/;
 
 /**
  * An explanations export (ID, ItemID, ProblemBody, Explanation, and other columns
@@ -489,6 +496,17 @@ export function prepareExplanations(text: string, roster: string[], pseudonymize
   const bodyCol = at(["problem_body"]);
   const answerCol = at(TEXT_COLS);
   const body = rows.slice(1);
+  // A human's grades go with the answers as reference grades (only 0 or 1; never sent to the model).
+  const humanCols: [string, number][] = [];
+  names.forEach((n, i) => {
+    const m = HUMAN_COL.exec(n);
+    if (m && ![idCol, itemCol, bodyCol, answerCol].includes(i) && !humanCols.some(([k]) => k === m[1]))
+      humanCols.push([m[1], i]);
+  });
+  const grade = (v: string | undefined) => {
+    const t = (v ?? "").trim();
+    return t === "1" || t === "1.0" ? "1" : t === "0" || t === "0.0" ? "0" : "";
+  };
 
   const versions = new Map<string, string>();
   let differing = 0;
@@ -508,14 +526,33 @@ export function prepareExplanations(text: string, roster: string[], pseudonymize
     ...body.map((r) => [(r[idCol] ?? "").trim(), (r[itemCol] ?? "").trim(), htmlToText(r[answerCol] ?? "")]),
   ]);
   const prepared = prepareResponses(answers, roster, pseudonymize);
+  let humanRows = 0;
+  if (humanCols.length) {
+    // prepareResponses keeps the rows in file order, so row i is body[i].
+    const out = parseTable(prepared.csv).rows;
+    out[0] = [...out[0], ...humanCols.map(([k]) => `rubric_${k}`)];
+    for (let i = 1; i < out.length; i++) {
+      const grades = humanCols.map(([, col]) => grade(body[i - 1]?.[col]));
+      if (grades.some(Boolean)) humanRows++;
+      out[i] = [...out[i], ...grades];
+    }
+    prepared.csv = toCsv(out);
+  }
 
-  const used = new Set([idCol, itemCol, bodyCol, answerCol]);
+  const used = new Set([idCol, itemCol, bodyCol, answerCol, ...humanCols.map(([, col]) => col)]);
   const left = header.filter((h, i) => !used.has(i) && h.trim()).map((h) => `"${h.trim()}"`);
   const notes = [
     `Each of the ${plural(versions.size, "ItemID")} is a version, with the problem text the export gives for it.`,
     ...(differing ? [`${plural(differing, "answer")} came with a different problem text for the same ItemID; the first one is used.`] : []),
     ...(body.some((r) => looksLikeHtml(r[answerCol] ?? ""))
       ? [`Answers written as HTML were turned into plain text${equations ? `, keeping ${plural(equations, "equation")} as LaTeX` : ""}.`]
+      : []),
+    ...(humanRows
+      ? [
+          `${plural(humanRows, "answer comes", "answers come")} with a human's grades (${humanCols
+            .map(([k]) => `rubric_${k}`)
+            .join(", ")}): they go with the answers as reference grades, to compare with the AI's, and are never sent to the model.`,
+        ]
       : []),
     ...(left.length ? [`Not uploaded, and never left your browser: ${left.join(", ")}.`] : []),
   ];
@@ -524,6 +561,8 @@ export function prepareExplanations(text: string, roster: string[], pseudonymize
     notes: [...notes, ...prepared.notes],
     versionsCsv: toCsv([["problem_id", "problem_text"], ...[...versions].map(([id, problem]) => [id, problem])]),
     versions: versions.size,
+    humanItems: humanRows ? humanCols.map(([k]) => k) : [],
+    humanRows,
   };
 }
 

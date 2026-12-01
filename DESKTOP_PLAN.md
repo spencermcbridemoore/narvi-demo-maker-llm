@@ -4,9 +4,9 @@ Proposed 2026-11-24 and agreed with every default on 2026-11-30. This file is th
 desktop grader. Update it when a decision changes; do not let it drift. The web grader's plan is
 [GRADER_PLAN.md](GRADER_PLAN.md), and [GRADER.md](GRADER.md) describes what is built.
 
-- **Status:** Phase 1 (the shell) is merged into `grader-mvp` (PR #11, section 14). Phase 2
-  (providers) is built on branch `desktop-p2-providers` (section 15) and waits for the owner's
-  gate.
+- **Status:** Phases 1 (the shell, PR #11) and 2 (providers, PR #12) are merged into
+  `grader-mvp` (sections 14 and 15). Phase 3 (sample rounds) is built on branch
+  `desktop-p3-sample` (section 16); its gate passed.
 - **Each phase:** its own branch off `grader-mvp`, one PR into `grader-mvp`, runnable with tests
   at the end, and the owner's OK before the next. Ask before every commit, push and PR. Nothing
   here touches the server: the web grader on Jetstream2 stays as it is.
@@ -426,6 +426,87 @@ votes per item and parallel calls; where the data folder is.
   through the desktop's own environment: a throwaway entry was saved as "Rubric Grader:
   zz-selftest", read back, listed by `cmdkey /list`, and deleted.
 
-**Not checked yet:** the owner's gate (the real key saved in Credential Manager from the built
-window, and 3 Q7 answers graded through it); the keep-awake and close prompt inside the built
-window during a real run; Azure and vLLM against real servers.
+**Not checked yet:** the keep-awake and close prompt inside the built window during a real run;
+Azure and vLLM against real servers.
+
+**The owner's gate (2026-11-30): passed.** The key was saved from the built window, Credential
+Manager shows "Rubric Grader: orion", and Q7 graded through Orion (`@aoai-general/gpt-5.4-mini`,
+163 calls, none failed, then cancelled); the key is in no file of the data folder. Q7 has 20
+versions and the Grade step caps answers per version only, so a run of exactly 3 answers waits for
+Phase 3's sample.
+
+## 16. Phase 3 as built (2026-11-30)
+
+**New files.**
+- `backend/app/grader/sample.py` (shared): `spread` (moved from `batch.py`, which imports it, so
+  `batch.spread` and the batch output are unchanged); `eligible` and `pick` (the answers of a
+  round); `agreement` (a run against the human's grades, item by item, with
+  `agreement.stats` and a sentence); `rubric_yaml` (the shared rubric as a rubric YAML file).
+- `frontend/src/grader/Sample.tsx`: the Sample step.
+- Tests: `backend/tests/test_desktop_sample.py` (9), one more in `frontend/src/grader/csv.test.ts`.
+
+**Changes to shared code** (the web app and batch behave as before; their tests pass unchanged):
+- Human grades. A responses file's `rubric_1` .. `rubric_N` columns (0 or 1) are read into
+  `Response.human` as reference grades; `rubric_item` and the like are not grade columns. In the
+  browser, `prepareExplanations` sends an explanations export's `rubric_N` columns with the
+  answers (and says so); every other column still stays in the browser. `build_messages` never
+  reads `human`, and a test checks that no grade column reaches a request.
+- `RunConfig` gains `kind` ("full" or "sample"), `response_ids` and `seed`; `runner.select_pairs`
+  narrows a run to its named answers. `runner.estimate` counts a run's calls and how many the
+  cache already answers, for the model a run started now would use.
+- `runner.SAMPLE_FIRST`: a host that sets it (the desktop) refuses a full run until the rubric as
+  it is now (its hash) has had a finished sample round (decision 2). The web app sets nothing.
+- New routes: `POST /grader/api/sample` (pick a round's answers), `POST /runs/estimate`,
+  `POST /runs/{id}/cells` (several grades with every vote), `GET /runs/{id}/agreement`,
+  `GET /assessments/{id}/rubric.yaml`. `/health` says `sample_first` and the sample sizes.
+- UI: where `/health` says `sample_first`, the steps are Problem, Rubric, Responses, **Sample**,
+  **Grade all**, Review & export; Grade all says why it waits and links to Sample. The Rubric
+  step's side box gains "Save as rubric file (YAML)". `RunProblem` shows a stopped run's own
+  sentence (Phase 2) instead of "an unexpected problem".
+
+**The Sample step.** A slider from 5 to 30 answers (default 10, at most what is there), with the
+number of calls. "Grade a sample of 10" picks answers spread across versions: from answers with
+a human's grades when the file has them, never left out, unknown-version or no-answer ones. Each
+round shows, per answer, its text with the quotes the winning votes relied on highlighted, and per
+item the AI's grade, the votes, the human's grade with a match mark, and the AI's reason (every
+vote on a click). With human grades, a summary in words: "AI and human: agree on 16 of 20 grades;
+AI stricter on 2, more generous on 2", then per item. "Edit rubric" goes to the Rubric step;
+"Same answers again" shows what it costs now ("30 new calls" after one item changed, "all from
+the cache" when nothing did); "New sample of N" uses answers no earlier round used while there are
+enough. The side box holds votes per item and the history of rounds (revision, answers, status,
+time), each one opens. Grade all opens once the current rubric has had a finished round.
+
+**Decided while building.**
+- "Had a sample round" is judged by the rubric's hash, not its revision number: approving an
+  unchanged rubric again needs no new round.
+- A new sample prefers answers no earlier round of the bank used, then tops up from the rest, so
+  repeated rounds widen what has been checked.
+- The run of a round records its answers and seed, so "Same answers again" grades exactly them.
+- A rubric file holds one rubric: a bank with a rubric per version is pointed to the Problem Info
+  CSV instead; versions' own wording and weights are not in the file, and the screen says so.
+
+**Checked.**
+- Backend tests: 176 passed, 4 skipped (9 new): human grades read from `rubric_N` columns (not
+  `rubric_item`); the prompt identical with and without them; the spread even and repeatable; the
+  pick (human-graded first, left out / no answer never, new answers first, topped up); the YAML
+  round-trip (quotes, colons, outlines with sub-points, units); a rubric per version refused; and
+  through the desktop's API with the fake provider: a full run refused until a sample round, the
+  estimate, a round grading exactly its answers, no grade column in any request, agreement equal to
+  `agreement.stats` per item, every vote returned, the full run allowed, refused again after an
+  edit, the same answers again calling only the changed item (4 of 8 calls; the requests carry the
+  new wording), a new sample avoiding the first round's answers, the round history, and Save as
+  YAML. Frontend: 23 tests.
+- In a browser with a made-up bank (2 versions, 2 items, 12 answers with human grades) and the
+  fake provider: the six steps, Grade all waiting with its sentence, a 10-answer round (60 calls)
+  with agreement in words, highlighted quotes, match marks and every vote; after an item was
+  reworded, "Same answers again (30 new calls)" and Grade all locked; the round then cost 30
+  calls with 30 votes from the cache, and Grade all opened.
+- The real Q7 export has `rubric_1` .. `rubric_5`, matching its rubric's 5 items, with grades on
+  165 of 250 rows (counts only): a 10-answer round there is 150 calls, and after a one-item edit
+  the same answers cost 30 (the plan's "about 180").
+- The build: a 47 MB folder, a 25.4 MB zip; the smoke test passes.
+
+**The owner's gate (2026-12-01): passed.** Two 10-answer Q7 rounds on `@aoai-general/gpt-5.4-mini`
+with a rubric edit between them: round 1 (revision 1) 150 votes, 15 of them already cached from
+Phase 2's gate run; round 2 (revision 2) 150 votes, 120 from the cache, so 30 new calls (the
+changed item); none failed. The key is in no file of the data folder.

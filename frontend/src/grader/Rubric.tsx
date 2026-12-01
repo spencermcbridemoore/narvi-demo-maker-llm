@@ -19,7 +19,7 @@ import {
   type Finding,
   type Proposal,
 } from "./api";
-import { NO_FILE, readTextFile, recognize, type TextFile } from "./csv";
+import { NO_FILE, download, readTextFile, recognize, type TextFile } from "./csv";
 import {
   DraftingStatus,
   Lines,
@@ -678,6 +678,21 @@ export function RubricStep({ bank, runCount, canDraft = true, onBank, onError, o
           }}
         >
           Download as Problem Info CSV
+        </button>
+        <button
+          className="g-ghost small"
+          onClick={async () => {
+            await flush();
+            try {
+              const file = await api.rubricYaml(bankId);
+              download(file.filename, file.yaml);
+              if (file.note) onNotice(file.note);
+            } catch (e) {
+              report(e);
+            }
+          }}
+        >
+          Save as rubric file (YAML)
         </button>
       </div>
       {toDecide.length > 0 && (

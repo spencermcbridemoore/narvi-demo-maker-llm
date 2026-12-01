@@ -932,6 +932,8 @@ _SID = ["response_id", "id", "student_id", "student", "submission_id", "pseudony
 _VERSION = ["problem_id", "version_id", "version", "problem_version", "problem", "question_id",
             "question", "q"]
 _RESPONSE = ["response_text", "response", "answer", "explanation", "text"]
+# rubric_1 .. rubric_N: a human's grades (not rubric_item, a rubric column of another file)
+_HUMAN = re.compile(r"^rubric_?(?!(?:items?|text|version)$)([a-z0-9]+)$")
 
 
 def _unique(wanted: str, taken: set[str]) -> str:
@@ -990,6 +992,17 @@ def parse_responses(csv_text: str, bank: Assessment) -> tuple[list[Response], li
              f"We read the column {cols.names([text_col])} as the students' answers"
              + (", because it holds the most text." if len(candidates) > 1 else "."), "code")
 
+    # A human's grades (rubric_1 .. rubric_N, as in an explanations export that was graded):
+    # kept as reference grades for agreement, never sent to the model.
+    human_cols: dict[str, int] = {}
+    if cols.named:
+        for i, name in enumerate(cols.norm):
+            found_key = _HUMAN.match(name)
+            if found_key and i not in cols.used:
+                human_cols.setdefault(found_key.group(1), i)
+                cols.used.add(i)
+    with_human = 0
+
     versions = bank.problems
     only = versions[0].id if len(versions) == 1 else ""
     responses: list[Response] = []
@@ -1030,8 +1043,15 @@ def parse_responses(csv_text: str, bank: Assessment) -> tuple[list[Response], li
                 unknown[label] = unknown.get(label, 0) + 1
         if aggregate.is_no_answer(text):
             empty += 1
+        human = {}
+        for key, col in human_cols.items():
+            value = cell(col).strip()
+            if value in ("0", "1", "0.0", "1.0"):
+                human[key] = int(float(value))
+        with_human += bool(human)
         responses.append(Response(
             id=rid, problem_id=problem_id, text=text, external_id=sid or rid, version_label=label,
+            human=human,
         ))
 
     if not responses:
@@ -1058,6 +1078,12 @@ def parse_responses(csv_text: str, bank: Assessment) -> tuple[list[Response], li
         note("student_ids_numbered",
              "The file has no student id column, so the responses are numbered R001, R002, ... "
              "in file order.", "code", "student_id")
+    if with_human:
+        items = ", ".join(sorted(human_cols, key=lambda k: (len(k), k)))
+        note("human_grades_found",
+             f"{with_human} {'response comes' if with_human == 1 else 'responses come'} with a human's "
+             f"grades (items {items}). They are kept as reference grades, to compare with the AI's, "
+             "and never sent to the model.")
     if empty:
         note("responses_empty",
              f"{empty} {'response is' if empty == 1 else 'responses are'} empty or say NA (no answer). "

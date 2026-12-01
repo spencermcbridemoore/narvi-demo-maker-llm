@@ -82,6 +82,8 @@ export type ResponseItem = {
   version_label: string;
   excluded: boolean;
   fingerprint: string; // a hash of the text, to line a response up with a run's grades
+  /** A human's grades from the file (rubric_<key>): item key -> 0/1. Never sent to the model. */
+  human?: Record<string, number>;
 };
 
 /** Something intake noticed in an upload. History: the live `check` says what blocks now. */
@@ -192,6 +194,13 @@ export type RunConfig = {
   concurrency: number;
   problem_ids: string[] | null;
   max_responses: number | null;
+  /** "sample": a sample round of the answers in response_ids. Absent on older runs ("full"). */
+  kind?: "full" | "sample";
+  response_ids?: string[] | null;
+  seed?: number | null;
+  /** The model and who served it, when the desktop chose them. */
+  model?: string | null;
+  provider?: string | null;
 };
 /** The item as a run graded it. */
 export type RubricItem = {
@@ -224,6 +233,9 @@ export type RunSummary = {
   error: string | null;
   rubric_hash?: string;
   rubric_revision?: number;
+  provider?: string;
+  /** The kind of repeated failure that stopped the run (bad_key, usage_limit, ...). */
+  stop_kind?: string | null;
 };
 export type Run = RunSummary & {
   cells: CellCompact[];
@@ -247,6 +259,24 @@ export type Health = {
   drafting?: boolean;
   /** Why grading cannot start on this server (the desktop grader before a model provider is set up). */
   grading_off?: string | null;
+  /** Set where grading everything waits for a sample round of the current rubric (the desktop): why. */
+  sample_first?: string | null;
+  sample_sizes?: { min: number; max: number; default: number };
+};
+
+export type Estimate = { answers: number; grades: number; calls: number; cached: number; new: number; model: string };
+export type SamplePick = { response_ids: string[]; seed: number; available: number; human_only: boolean; repeated: number };
+export type AgreementStats = {
+  n: number;
+  agree: number | null;
+  kappa: number | null;
+  too_strict: number;
+  too_generous: number;
+  sentence: string;
+};
+export type Agreement = {
+  items: (AgreementStats & { key: string; label: string })[];
+  overall: AgreementStats | null;
 };
 export type Example = {
   id: string;
@@ -435,6 +465,11 @@ export const api = {
     call<Bank & { changed: number }>(`/assessments/${id}/responses`, send("PATCH", body)),
 
   startRun: (body: { assessment_id: string } & RunConfig) => call<Run>("/runs", post(body)),
+  estimate: (body: { assessment_id: string } & RunConfig) => call<Estimate>("/runs/estimate", post(body)),
+  pickSample: (assessment_id: string, n: number) => call<SamplePick>("/sample", post({ assessment_id, n })),
+  getCells: (rid: string, instance_ids: string[]) => call<Cell[]>(`/runs/${rid}/cells`, post({ instance_ids })),
+  agreement: (rid: string) => call<Agreement>(`/runs/${rid}/agreement`),
+  rubricYaml: (id: string) => call<{ yaml: string; filename: string; note: string }>(`/assessments/${id}/rubric.yaml`),
   getRun: (id: string) => call<Run>(`/runs/${id}`),
   listRuns: (assessment_id: string) =>
     call<RunSummary[]>(`/runs?assessment_id=${encodeURIComponent(assessment_id)}`),

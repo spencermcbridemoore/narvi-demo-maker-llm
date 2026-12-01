@@ -19,14 +19,14 @@ import io
 import re
 import time
 import uuid
-from typing import Callable
+from typing import Callable, Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ..config import LLM_PROFILE
-from . import draft, metrics, rubric, runner, store
+from . import draft, metrics, rubric, runner, sample, store
 from .adapters import (
     CHEN_SOURCE, CHEN_VERSIONS, NothingToLoad, chen_problems, chen_responses, kit_dir, load_chen,
     load_problem_info, parse_responses, problem_info_csv, read_rubric_yaml,
@@ -166,6 +166,8 @@ async def health():
         "draft_model": name(draft.model_name), "draft_prompt_version": draft.DRAFT_PROMPT_VERSION,
         "kit": kit_dir() is not None, "efforts": list(EFFORTS), "hard_flags": list(HARD_FLAGS),
         "drafting": draft.DRAFTING_OFF is None, "grading_off": runner.grading_blocked(),
+        "sample_first": runner.SAMPLE_FIRST,
+        "sample_sizes": {"min": sample.MIN_SAMPLE, "max": sample.MAX_SAMPLE, "default": sample.DEFAULT_SAMPLE},
     }
 
 
@@ -629,6 +631,18 @@ async def delete_assessment(aid: str):
     return {"deleted": aid, "runs": runs, "cached_samples": samples}
 
 
+@router.get("/assessments/{aid}/rubric.yaml")
+async def rubric_as_yaml(aid: str):
+    """The rubric every version shares as a rubric YAML file, to keep or to use again."""
+    a = _assessment(aid)
+    try:
+        text, note = sample.rubric_yaml(a)
+    except sample.NotOneRubric as exc:
+        raise _stop(409, str(exc))
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", a.name).strip("_") or "rubric"
+    return {"yaml": text, "filename": f"{stem} Grading Rubric.yaml", "note": note}
+
+
 @router.delete("/cache")
 async def clear_cache():
     """Remove every cached sample, for every bank. Answers still on their way back
@@ -647,6 +661,9 @@ class RunIn(BaseModel):
     concurrency: int = Field(6, ge=1, le=32)
     problem_ids: list[Text] | None = None
     max_responses: int | None = Field(None, ge=1)
+    kind: Literal["full", "sample"] = "full"
+    response_ids: list[Text] | None = Field(None, max_length=1000)
+    seed: int | None = None
 
 
 @router.post("/runs")
@@ -664,6 +681,34 @@ async def create_run(body: RunIn):
         raise _stop(409, exc.message, exc.boxes)
     runner.start(run, a)
     return _run_payload(run)
+
+
+@router.post("/runs/estimate")
+async def estimate_run(body: RunIn):
+    """How many model calls this run would make, and how many the cache already answers."""
+    a = _assessment(body.assessment_id)
+    return runner.estimate(a, runner.RunConfig(**body.model_dump(exclude={"assessment_id"})))
+
+
+class SampleIn(BaseModel):
+    assessment_id: Text
+    n: int = Field(sample.DEFAULT_SAMPLE, ge=1, le=sample.MAX_SAMPLE)
+    seed: int | None = None
+
+
+@router.post("/sample")
+async def pick_sample(body: SampleIn):
+    """The answers of a new sample round: spread across versions, from answers with a human's
+    grades when there are any, and new answers while there are enough. Grade them with
+    POST /runs (kind "sample", these response_ids and this seed)."""
+    a = _assessment(body.assessment_id)
+    used = {rid for head in runner.sample_rounds(a.id)
+            for rid in ((head.get("config") or {}).get("response_ids") or [])}
+    seed = body.seed if body.seed is not None else int.from_bytes(uuid.uuid4().bytes[:4], "big")
+    picked = sample.pick(a, body.n, seed, used)
+    if not picked["response_ids"]:
+        raise _stop(409, "There are no answers to sample: attach responses (with an answer and a version) first.")
+    return picked
 
 
 @router.get("/runs")
@@ -695,6 +740,24 @@ async def get_cell(rid: str, body: CellIn):
 class OverrideIn(BaseModel):
     instance_id: Text
     final: int | None = Field(None, ge=0, le=1)  # None clears the override
+
+
+class CellsIn(BaseModel):
+    instance_ids: list[Text] = Field(..., max_length=2000)
+
+
+@router.post("/runs/{rid}/cells")
+async def get_cells(rid: str, body: CellsIn):
+    """Several grades with every vote (a sample round shows them all)."""
+    run = _run(rid)
+    return [run.cells[i].model_dump() for i in body.instance_ids if i in run.cells]
+
+
+@router.get("/runs/{rid}/agreement")
+async def run_agreement(rid: str):
+    """The run's grades against the human's grades in the file, item by item."""
+    run = _run(rid)
+    return sample.agreement(run, _assessment(run.assessment_id))
 
 
 @router.post("/runs/{rid}/override")

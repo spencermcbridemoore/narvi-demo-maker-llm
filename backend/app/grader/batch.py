@@ -42,7 +42,6 @@ import csv
 import hashlib
 import json
 import os
-import random
 import re
 import subprocess
 import sys
@@ -57,6 +56,7 @@ from .agreement import num, pct, stats
 from .aggregate import needs_review
 from .grade import EFFORTS, PROMPT_VERSION, build_messages
 from .model import Assessment, Problem, Response
+from .sample import spread  # noqa: F401  (shared with the desktop's sample rounds; batch.spread stays)
 
 # USD per 1M tokens: (input, cached input, output), by model name (a dated name such as
 # gpt-4.1-mini-2025-04-14 counts as its model). List prices as of 2026; check your Azure
@@ -208,24 +208,6 @@ def prepare(export: Path, out: Path) -> dict:
     for line in done.stdout.strip().splitlines():
         say(f"  {line}")
     return json.loads(out.read_text(encoding="utf-8"))
-
-
-def spread(indices: list[int], version_of: dict[int, str], n: int, seed: int) -> list[int]:
-    """``n`` rows spread across versions as evenly as possible, chosen reproducibly."""
-    rng = random.Random(seed)
-    by: dict[str, list[int]] = {}
-    for i in indices:
-        by.setdefault(version_of[i], []).append(i)
-    order = sorted(by)
-    rng.shuffle(order)
-    for v in order:
-        rng.shuffle(by[v])
-    out: list[int] = []
-    while len(out) < n and any(by.values()):
-        for v in order:
-            if by[v] and len(out) < n:
-                out.append(by[v].pop())
-    return sorted(out)
 
 
 def _price(model: str, override: str | None) -> tuple[float, float, float] | None:
