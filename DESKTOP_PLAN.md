@@ -211,7 +211,7 @@ against the real data.
    and the screen counts how many were opened.
 8. **Export:** one new column, `feedback`, in `<export>_ai.csv`.
 9. **Orion:** UCF's gateway (`https://api-gateway.it.ucf.edu/portkey/v1`), where every model group
-   answers (section 11); Portkey's "do not track" header on every request; the rest waits on UCF
+   the grader uses answers, off campus and on the VPN (section 11); Portkey's "do not track" header on every request; the rest waits on UCF
    IT (section 11).
 10. **vLLM:** any reachable OpenAI-compatible address; a warning when it is plain `http`.
 11. **AI rubric drafting:** off in the first version, so only grading and messages call a model.
@@ -226,7 +226,11 @@ against the real data.
   too. It has a valid certificate, every model group answers through it (Azure OpenAI, Azure AI,
   Claude, the GPU cluster, Gemini), and strict-JSON grading worked there on `gpt-5.4-mini`,
   Llama 3.3 70B and Claude Haiku 4.5 (one made-up answer each). Portkey's public address still
-  reaches only the Gemini group.
+  reaches only the Gemini group. On the UCF VPN the gateway's name points to its private address
+  (172.24.94.118), which has the same valid certificate; there Azure OpenAI, Azure AI, Claude and
+  Gemini answer, but the GPU cluster (Gemma) fails every time ("fetch failed ... other side
+  closed"), though it works off campus. None of the grader's models run there; still worth
+  reporting to UCF IT.
 - A code-signing certificate (UCF, or a paid signing service).
 - How messages reach Canvas: through the same tool that made the export?
 - How an instructor's PC would reach vLLM on the H100s (campus only, an SSH tunnel).
