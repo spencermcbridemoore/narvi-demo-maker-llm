@@ -7,6 +7,7 @@ The data folder (``%LOCALAPPDATA%\\RubricGrader`` unless another is given):
     logs\\       the desktop's own log: problems only, never answer text
     webview\\    the window's storage (WebView2's profile: the page's localStorage)
     instance.*  the one-copy-at-a-time lock and where the running copy can be reached
+    settings.json  providers and grading choices, never a key (keys: Credential Manager)
 """
 
 from __future__ import annotations

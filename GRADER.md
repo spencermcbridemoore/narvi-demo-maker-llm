@@ -39,9 +39,36 @@ grader_kit/rubric_grader_handoff/data/instances.csv
 The same grader as a Windows app that runs entirely on the instructor's PC: its own
 window, a local server that only that window can use, and the data in
 `%LOCALAPPDATA%\RubricGrader`. The plan and its phases are in
-[DESKTOP_PLAN.md](DESKTOP_PLAN.md). Phase 1 is the shell: loading the files and the rubric
-step work as in the web app; grading waits for Phase 2 (model providers), and AI drafting
+[DESKTOP_PLAN.md](DESKTOP_PLAN.md). Built so far: the shell (Phase 1: loading the files
+and the rubric step work as in the web app) and model providers (Phase 2: Settings, keys in
+Windows Credential Manager, Test connection, grading with the chosen model). AI drafting
 is off.
+
+**Settings** opens by itself on the first start, and later from "⚙ Settings" in the
+header. Paste the UCF Orion key and choose **Save and test**: the key goes to Windows
+Credential Manager (an entry named `Rubric Grader: orion`), never to a file, and is never
+shown again. The test runs three stages and says each result in words: the address answers
+(UCF's gateway, `https://api-gateway.it.ucf.edu/portkey/v1`); the key is accepted (the free
+model list, "87 models in 5 groups"); one tiny grading call on a made-up answer, which also
+finds out whether the model takes a reasoning effort. The tested model becomes the grading
+model (`@aoai-general/gpt-5.4-mini` on Orion) unless one was chosen; the Grading model box
+lists the others by group. "More settings" adds an Azure OpenAI resource (endpoint, API
+version, deployment names) or any OpenAI-compatible server such as vLLM (a warning when the
+address is plain http), and holds the reasoning effort, votes per item and parallel calls
+the Grade step starts with. Settings are kept in `settings.json` in the data folder.
+
+A run stops after three failures of one kind that would repeat on every call (a key that is
+not accepted, a used-up key, a model the provider does not know, a model group that is not
+on that address) and says so in one sentence; answers already graded stay cached, so
+starting again costs only the rest. While grading runs, the PC does not go to sleep, and
+closing the window asks first. To see the saved key's entry (Windows PowerShell):
+
+```powershell
+cmdkey /list | Select-String "Rubric Grader"
+```
+
+It prints `Target: LegacyGeneric:target=Rubric Grader: orion` once the key is saved (not
+the key itself).
 
 Build it (Windows PowerShell 5.1, in the repository folder; it needs Python 3.12 through
 the `py` launcher, and Node 22):
@@ -68,7 +95,8 @@ brings the running window forward. From the source tree, after one build (the
 
 `--browser` opens the default browser instead of the window, and `--data-dir` another
 data folder. For development, the `desktop` entry in `.claude/launch.json` serves it on
-port 8766 for a browser you open yourself, with its data in `scratch\desktop-dev`.
+port 8766 for a browser you open yourself, with its data in `scratch\desktop-dev` and
+`--memory-keys` (keys kept in memory only; Credential Manager is left alone).
 
 ## Flow
 

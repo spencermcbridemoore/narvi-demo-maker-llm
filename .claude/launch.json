@@ -18,7 +18,7 @@
     {
       "name": "desktop",
       "runtimeExecutable": ".venv-desktop/Scripts/python.exe",
-      "runtimeArgs": ["desktop/run.py", "--no-open", "--port", "8766", "--data-dir", "scratch/desktop-dev"],
+      "runtimeArgs": ["desktop/run.py", "--no-open", "--port", "8766", "--data-dir", "scratch/desktop-dev", "--memory-keys"],
       "port": 8766,
       "autoPort": false
     }

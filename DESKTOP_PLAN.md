@@ -4,8 +4,9 @@ Proposed 2026-11-24 and agreed with every default on 2026-11-30. This file is th
 desktop grader. Update it when a decision changes; do not let it drift. The web grader's plan is
 [GRADER_PLAN.md](GRADER_PLAN.md), and [GRADER.md](GRADER.md) describes what is built.
 
-- **Status:** Phase 1 (the shell) is built on branch `desktop-p1-shell` (section 14) and
-  waits for the owner's gate.
+- **Status:** Phase 1 (the shell) is merged into `grader-mvp` (PR #11, section 14). Phase 2
+  (providers) is built on branch `desktop-p2-providers` (section 15) and waits for the owner's
+  gate.
 - **Each phase:** its own branch off `grader-mvp`, one PR into `grader-mvp`, runnable with tests
   at the end, and the owner's OK before the next. Ask before every commit, push and PR. Nothing
   here touches the server: the web grader on Jetstream2 stays as it is.
@@ -211,7 +212,7 @@ against the real data.
    and the screen counts how many were opened.
 8. **Export:** one new column, `feedback`, in `<export>_ai.csv`.
 9. **Orion:** UCF's gateway (`https://api-gateway.it.ucf.edu/portkey/v1`), where every model group
-   answers (section 11); Portkey's "do not track" header on every request; the rest waits on UCF
+   the grader uses answers, off campus and on the VPN (section 11); Portkey's "do not track" header on every request; the rest waits on UCF
    IT (section 11).
 10. **vLLM:** any reachable OpenAI-compatible address; a warning when it is plain `http`.
 11. **AI rubric drafting:** off in the first version, so only grading and messages call a model.
@@ -226,7 +227,11 @@ against the real data.
   too. It has a valid certificate, every model group answers through it (Azure OpenAI, Azure AI,
   Claude, the GPU cluster, Gemini), and strict-JSON grading worked there on `gpt-5.4-mini`,
   Llama 3.3 70B and Claude Haiku 4.5 (one made-up answer each). Portkey's public address still
-  reaches only the Gemini group.
+  reaches only the Gemini group. On the UCF VPN the gateway's name points to its private address
+  (172.24.94.118), which has the same valid certificate; there Azure OpenAI, Azure AI, Claude and
+  Gemini answer, but the GPU cluster (Gemma) fails every time ("fetch failed ... other side
+  closed"), though it works off campus. None of the grader's models run there; still worth
+  reporting to UCF IT.
 - A code-signing certificate (UCF, or a paid signing service).
 - How messages reach Canvas: through the same tool that made the export?
 - How an instructor's PC would reach vLLM on the H100s (campus only, an SSH tunnel).
@@ -315,3 +320,112 @@ How to build and start it is in GRADER.md, "Desktop grader".
 
 **Not checked yet:** the file picker and downloads inside the window itself (the owner's gate,
 with Q7), and a PC other than the owner's.
+
+
+## 15. Phase 2 as built (2026-11-30)
+
+How to start it and set up a provider is in GRADER.md, "Desktop grader".
+
+**New files.**
+- `backend/app/desktop/providers.py`: the three kinds (UCF Orion, Azure OpenAI, any
+  OpenAI-compatible server), the chat model built by the web app's factory with the key passed
+  in, the generic User-Agent (`RubricGrader/<version>`), Portkey's `x-portkey-debug: false` on
+  every Orion request, the plain-http warning, and the three-stage Test connection.
+- `backend/app/desktop/keys.py`: keys in Windows Credential Manager through `keyring` (one
+  credential per provider, "Rubric Grader: <provider id>"); an in-memory store for tests and
+  `--memory-keys`; `scrub`, which takes every key this process has handled out of a text, and a
+  log filter that does the same for every log line.
+- `backend/app/desktop/settings.py`: `settings.json` in the data folder (providers, what each
+  last Test found, the grading model, effort, votes and parallel calls; never a key).
+- `backend/app/desktop/routes.py`: the Settings routes (`/desktop/api/settings`,
+  `/settings/grading`, `/providers`, `/providers/{id}`, `/providers/{id}/key`,
+  `/providers/{id}/test`) and `DesktopModels`, which tells the grader's runner which model to
+  grade with.
+- `backend/app/grader/failures.py`: the failures that repeat on every call (401 bad key, 412
+  usage limit, 403 "Public access is disabled", other 403, 404 unknown model, 400 that refuses a
+  reasoning effort), read from a failed call's error text, and the sentence for each.
+- `frontend/src/desktop/Settings.tsx` (the screen) and the Settings calls in `desktop.ts`.
+- Tests: `backend/tests/test_desktop_providers.py` (25), `frontend/src/desktop/desktop.test.ts` (2).
+
+**Changes to shared code** (the web app and batch behave as before; their tests pass unchanged):
+- `llm/factory.py` `_build` takes an explicit `api_key` (used as given, never read from the
+  environment; Azure then takes its endpoint and API version from the block too), and passes
+  `default_headers` and `max_retries` when a block has them.
+- `grader/runner.py`: `MODEL_HOST` replaces Phase 1's `GRADING_OFF`. A host that sets it
+  chooses the model when a run starts, or says why grading cannot start ("No model provider is
+  set up yet ..."); without it (web app, batch), runs use the grade role's model as before.
+  `RunConfig` gains `model` and `provider`, filled in by the host; a run records `provider` and
+  `stop_kind`. The cache key is unchanged (model name, effort, prompt version, messages, vote;
+  prompt version `21999e7c82`), so Orion runs share answers with batch `--profile orion` runs of
+  the same "@group/model". The host's model is built once per run; error texts pass through the
+  host's `scrub` before they are kept.
+- A run stops once one repeating kind has failed 3 times (`failures.STOP_AFTER`): status
+  `error`, the kind in `stop_kind`, its sentence in `error`. Answers already graded stay in the
+  cache, so starting again costs only the rest. This holds in the web app and batch too, where
+  a used-up key used to fail every remaining call one by one.
+- `grade.grade_once` takes an optional chat model (the host's, already set to its effort).
+- `grader/api.py` `/health` asks the runner for the model name and for `grading_off`.
+- `GraderApp.tsx`: the desktop shell can add a Settings button, open Settings first, set what
+  the Grade step starts with, and ask before the browser tab closes while grading. The Grade
+  step's "cannot start" sentence gets an "Open Settings" button there. The web app passes none
+  of it and looks as before.
+
+**The Settings screen.** On first launch (no provider yet) it opens by itself; later the gear
+in the header opens it. The default is one box: paste the UCF Orion key, "Save and test" (the
+address, UCF's gateway, is filled in under a fold). Each provider shows "Key saved" with Replace
+and Remove key (a key is never shown or sent back), its address under a fold, Test connection
+with the three stages in words, and Remove this provider. Below it, the grading model: Orion's
+models grouped by `@group`, Azure's deployment names, or a typed name. The side box ("More
+settings"): add an Azure OpenAI, OpenAI-compatible or second Orion provider; reasoning effort,
+votes per item and parallel calls; where the data folder is.
+
+**Decided while building.**
+- A successful Test with no grading model chosen yet makes the tested model the grading model
+  (gpt-5.4-mini on Orion, the first deployment on Azure), so the default path is: paste the key,
+  Save and test, grade.
+- Whether a model takes a reasoning effort: the last Test's finding, else the batch tool's guess
+  from the name (gpt-5*, gpt-6*, o-series). Test tries with an effort when the guess says so and
+  again without one if the provider refuses it.
+- The Test's grading call uses the grader's real prompts on a made-up problem, item and answer
+  (`providers.SAMPLE_*`), never student data.
+- A request body the desktop server cannot read is answered with the field names only: FastAPI's
+  own reply repeats what was sent, which may hold a key.
+- Azure stage 2 lists the resource's models (`/openai/models`), which proves the key; Azure has no
+  data-plane list of deployments, so the grader uses the names typed in.
+- Keep awake: while a run grades, a thread of the launcher holds `SetThreadExecutionState`
+  (system required; the screen may still turn off) and lets go when grading ends. Closing the
+  window during a run asks first ("Grading is still running ... Close the grader anyway?"); in
+  the browser, the page asks through `beforeunload`.
+- `--memory-keys` (development and demos): keys in memory only, Credential Manager untouched. The
+  `desktop` entry in `.claude/launch.json` uses it.
+- The smoke test also checks that the Credential Manager backend loads in the built app (it
+  writes nothing).
+
+**Checked.**
+- Backend tests: 167 passed, 4 skipped (25 new). The fake provider server (one request style per
+  kind) checks paths, headers (`api-key` for Azure, Bearer otherwise, `x-portkey-debug: false`
+  and the User-Agent), strict `json_schema` with exactly the verdict's fields, and
+  `reasoning_effort` only where the model takes one. Covered: models listed and grouped, 401,
+  403 "Public access is disabled", 404 (model and Azure deployment), 412, 429 (at the model list,
+  and once at a grading call, which is retried), an address that does not answer, reasoning
+  found out, a run on the chosen model with every vote served again from the cache, a run that
+  hits the usage limit after 2 answers and stops with its sentence (starting again costs only the
+  rest), runs stopped by a bad key, a private route and an unknown model. Every error the fake
+  sends repeats the key; no file in the data folder, no log line and no API reply holds it.
+  Frontend: 22 tests.
+- In a browser with the made-up `chen_like` bank and the fake provider: Settings opens first;
+  after saving, Test shows its three stages; the grading model is chosen; the Grade step runs
+  12 grades through the fake provider and Results opens; the key is in no file of the data folder.
+- Real, through UCF's gateway (off campus), on the made-up answer only: Test passed all three
+  stages on `@aoai-general/gpt-5.4-mini` (reasoning effort found), `@aif-general/Llama-3.3-70B-Instruct`
+  (no reasoning effort) and `@aif-general-anthropic/claude-haiku-4-5-20251001`; "Key accepted.
+  87 models in 5 groups." A fake key there got 401 (Portkey code 03), shown in plain words.
+  9 calls in all (5 of them free model lists).
+- The build: a 46.9 MB folder, a 25.4 MB zip; the smoke test passes (the page reaches the API
+  with its token, a request without it is refused, the key store loads). Credential Manager
+  through the desktop's own environment: a throwaway entry was saved as "Rubric Grader:
+  zz-selftest", read back, listed by `cmdkey /list`, and deleted.
+
+**Not checked yet:** the owner's gate (the real key saved in Credential Manager from the built
+window, and 3 Q7 answers graded through it); the keep-awake and close prompt inside the built
+window during a real run; Azure and vLLM against real servers.

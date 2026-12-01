@@ -89,7 +89,16 @@ def get_model_named(model_id: str, reasoning: bool, profile: str | None = None) 
     return _build(model_id, block, profile, name_in_body=True)
 
 
-def _build(model_id: str, block: dict, profile: str, name_in_body: bool = False) -> BaseChatModel:
+def _build(model_id: str, block: dict, profile: str, name_in_body: bool = False,
+           api_key: str | None = None) -> BaseChatModel:
+    """The chat model for ``model_id`` under the profile ``block``.
+
+    ``api_key`` is a key handed over by the caller (the desktop grader, which keeps its keys
+    in the Windows credential store): it is used as it is, never read from the environment,
+    and the azure profile then also takes ``azure_endpoint`` and ``api_version`` from the
+    block. Without it, as in the web app and batch, keys come from the environment.
+    ``default_headers`` in the block are sent with every request (the desktop's own
+    User-Agent, Portkey's "do not track" header)."""
     provider = block["provider"]
     # temperature and reasoning_effort are opt-in per profile, sent ONLY when set:
     #  - GPT-5 / reasoning deployments reject a non-default temperature (400).
@@ -101,6 +110,10 @@ def _build(model_id: str, block: dict, profile: str, name_in_body: bool = False)
         common["temperature"] = block["temperature"]
     if "reasoning_effort" in block:
         common["reasoning_effort"] = block["reasoning_effort"]
+    if block.get("default_headers"):
+        common["default_headers"] = dict(block["default_headers"])
+    if "max_retries" in block:
+        common["max_retries"] = block["max_retries"]
 
     if provider == "azure":
         from langchain_openai import AzureChatOpenAI
@@ -109,6 +122,9 @@ def _build(model_id: str, block: dict, profile: str, name_in_body: bool = False)
         # (AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, OPENAI_API_VERSION).
         if name_in_body:
             common["model"] = model_id
+        if api_key is not None:
+            common.update(api_key=api_key, azure_endpoint=block["azure_endpoint"],
+                          api_version=block["api_version"])
         return AzureChatOpenAI(azure_deployment=model_id, **common)
 
     if provider == "ollama":
@@ -126,7 +142,7 @@ def _build(model_id: str, block: dict, profile: str, name_in_body: bool = False)
         return ChatOpenAI(
             model=model_id,
             base_url=block["base_url"],
-            api_key=_resolve_env(block.get("api_key", "not-needed")),
+            api_key=api_key if api_key is not None else _resolve_env(block.get("api_key", "not-needed")),
             **common,
         )
 

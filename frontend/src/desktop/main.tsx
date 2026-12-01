@@ -8,7 +8,8 @@ import { createRoot } from "react-dom/client";
 import { ErrorBoundary } from "../ErrorBoundary";
 import GraderApp, { type Shell } from "../grader/GraderApp";
 import { setLaunchToken } from "../grader/api";
-import { desktopInfo, quitDesktop, type DesktopInfo } from "./desktop";
+import { desktopInfo, getSettings, quitDesktop, type DesktopInfo, type SettingsView } from "./desktop";
+import Settings from "./Settings";
 import { takeToken } from "./token";
 import "../styles.css";
 
@@ -43,6 +44,7 @@ function Desktop() {
   const [info, setInfo] = useState<DesktopInfo | null>(null);
   const [problem, setProblem] = useState<string | null>(token ? null : NO_TOKEN);
   const [stopped, setStopped] = useState(false);
+  const [settings, setSettings] = useState<SettingsView | null>(null);
 
   useEffect(() => {
     if (!token) return;
@@ -50,6 +52,7 @@ function Desktop() {
       .then((i) => {
         setInfo(i);
         window.graderDesktop = { ready: true, problem: null };
+        getSettings().then(setSettings).catch(() => undefined);
       })
       .catch((e: unknown) => {
         const message = e instanceof Error ? e.message : String(e);
@@ -61,10 +64,24 @@ function Desktop() {
   if (stopped) return <Message title="The grader has stopped" text="You can close this tab." />;
   if (problem) return <Message title="The grader cannot open here" text={problem} />;
   if (!info) return null;
+  const g = settings?.grading;
   const shell: Shell = {
     version: info.version,
     dataFolder: info.data_folder,
     onQuit: info.can_quit ? () => void quitDesktop().finally(() => setStopped(true)) : undefined,
+    openSettings: info.needs_setup,
+    confirmLeave: info.mode === "browser",
+    runDefaults: g ? { k: g.votes, effort: g.effort, concurrency: g.parallel } : undefined,
+    settings: (close, changed) => (
+      <Settings
+        dataFolder={info.data_folder}
+        onClose={close}
+        onChanged={(s) => {
+          setSettings(s);
+          changed();
+        }}
+      />
+    ),
   };
   return <GraderApp shell={shell} />;
 }
