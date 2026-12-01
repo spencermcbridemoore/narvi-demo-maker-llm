@@ -797,7 +797,7 @@ function CellDrawer({
   );
 }
 
-function highlight(text: string, quotes: string[]): ReactNode {
+export function highlight(text: string, quotes: string[]): ReactNode {
   const lower = text.toLowerCase();
   const ranges: [number, number][] = [];
   for (const q of quotes)

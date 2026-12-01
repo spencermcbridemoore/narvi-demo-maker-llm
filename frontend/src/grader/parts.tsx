@@ -184,9 +184,10 @@ export function FindingList({ findings }: { findings: Finding[] }) {
  * Why a run stopped, when it did not finish by itself. An unexpected failure gets a
  * plain sentence; what the software reported goes under "Details".
  */
-export function RunProblem({ run }: { run: { status: string; error: string | null } }) {
+export function RunProblem({ run }: { run: { status: string; error: string | null; stop_kind?: string | null } }) {
   if (!run.error) return null;
-  if (run.status !== "error") return <p className="g-warn">{run.error}</p>;
+  // A run stopped by a failure that would repeat on every call says so in its own sentence.
+  if (run.status !== "error" || run.stop_kind) return <p className="g-warn">{run.error}</p>;
   return (
     <div className="g-warn">
       Grading stopped because of an unexpected problem. Start it again: votes already given are kept.

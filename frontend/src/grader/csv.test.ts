@@ -186,3 +186,32 @@ describe("gradedExport", () => {
     expect(() => gradedExport(explanations, grades, ["1"], new Map([["S001", "nope"]]))).toThrow(/lines up/);
   });
 });
+
+describe("prepareExplanations with a human's grades", () => {
+  const graded = [
+    "ID,ItemID,ProblemBody,Explanation,EarnedPoints,rubric_1,rubric_2,rubric_item",
+    "a1,900101,<p>Why?</p>,<p>Gravity pulls it.</p>,2,1,1,x",
+    "a2,900101,<p>Why?</p>,<p>It falls.</p>,0,0,,x",
+    "a3,900102,<p>Why?</p>,<p>No idea.</p>,0,,,x",
+  ].join("\n");
+  const prepared = prepareExplanations(graded, [], true);
+
+  it("carries the rubric_N grades with the answers as reference grades, nothing else", () => {
+    const rows = parseTable(prepared.csv).rows;
+    expect(rows[0]).toEqual(["student_id", "problem_id", "response_text", "rubric_1", "rubric_2"]);
+    expect(rows.slice(1).map((r) => r.slice(3))).toEqual([
+      ["1", "1"],
+      ["0", ""],
+      ["", ""],
+    ]);
+    expect(prepared.humanItems).toEqual(["1", "2"]);
+    expect(prepared.humanRows).toBe(2);
+    expect(prepared.csv).not.toContain("EarnedPoints");
+    expect(prepared.notes).toEqual(
+      expect.arrayContaining([
+        "2 answers come with a human's grades (rubric_1, rubric_2): they go with the answers as reference grades, to compare with the AI's, and are never sent to the model.",
+        'Not uploaded, and never left your browser: "EarnedPoints", "rubric_item".',
+      ]),
+    );
+  });
+});

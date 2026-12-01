@@ -35,10 +35,11 @@ import {
 import { ResponsesStep } from "./Responses";
 import { Results } from "./Results";
 import { RubricStep } from "./Rubric";
+import { SampleStep } from "./Sample";
 import { errMsg, fmtInt } from "./util";
 import "./grader.css";
 
-type Step = "problem" | "rubric" | "responses" | "grade" | "results";
+type Step = "problem" | "rubric" | "responses" | "sample" | "grade" | "results";
 const STEPS: { id: Step; label: string }[] = [
   { id: "problem", label: "1 · Problem" },
   { id: "rubric", label: "2 · Rubric" },
@@ -46,6 +47,16 @@ const STEPS: { id: Step; label: string }[] = [
   { id: "grade", label: "4 · Grade" },
   { id: "results", label: "5 · Review & export" },
 ];
+// Where the server asks for a sample round before grading everything (the desktop grader).
+const SAMPLE_STEPS: { id: Step; label: string }[] = [
+  { id: "problem", label: "1 · Problem" },
+  { id: "rubric", label: "2 · Rubric" },
+  { id: "responses", label: "3 · Responses" },
+  { id: "sample", label: "4 · Sample" },
+  { id: "grade", label: "5 · Grade all" },
+  { id: "results", label: "6 · Review & export" },
+];
+const isSample = (r: { config: { kind?: string } } | null | undefined) => r?.config.kind === "sample";
 const DEFAULT_HARD_FLAGS = ["error", "tie", "quote_missing", "no_evidence", "addresses_grader"];
 const WORDINGS: Record<string, string> = {
   simple: "simple: what the human graders used (honest test)",
@@ -118,7 +129,7 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
     setRun(r);
     setIdMap(idMaps.current[b.id] ?? {});
     saveSession({ assessmentId: b.id, runId: r?.id });
-    if (r) setStep(r.status === "running" ? "grade" : "results");
+    if (r) setStep(isSample(r) ? "sample" : r.status === "running" ? "grade" : "results");
     else if (b.rubric_status === "approved" && !isLegacy(b)) setStep(b.responses.length ? "grade" : "responses");
     else setStep("rubric");
   }, []);
@@ -214,6 +225,12 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
 
   const mine = run && bank && run.assessment_id === bank.id ? run : null;
   const reachable = (s: Step) => s === "problem" || (!!bank && (s !== "results" || !!mine));
+  const steps = health?.sample_first ? SAMPLE_STEPS : STEPS;
+  // Grading everything waits for a sample round of the rubric as it is now (where the server asks for one).
+  const needsSample =
+    !!health?.sample_first &&
+    !!bank &&
+    !runs.some((r) => isSample(r) && r.status === "done" && r.rubric_hash === bank.rubric_hash);
   const exampleCount = useMemo(() => {
     if (!bank || !bank.source.startsWith("example:chen") || !examples.length) return null;
     const problem = bank.source.split(":")[2]; // "example:chen:Q2", or the whole kit without it
@@ -279,7 +296,7 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
       ) : (
       <>
       <nav className="g-steps">
-        {STEPS.map((s) => (
+        {steps.map((s) => (
           <button
             key={s.id}
             className={step === s.id ? "active" : ""}
@@ -336,7 +353,22 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
             onNotice={setNotice}
             onError={setError}
             onGoRubric={() => setStep("rubric")}
-            onNext={() => setStep("grade")}
+            onNext={() => setStep(health?.sample_first ? "sample" : "grade")}
+          />
+        )}
+        {step === "sample" && bank && (
+          <SampleStep
+            key={bank.id}
+            bank={bank}
+            health={health}
+            runs={runs}
+            run={mine}
+            idMap={idMap}
+            defaults={shell?.runDefaults}
+            onStarted={onStarted}
+            onRunUpdate={setRun}
+            onError={setError}
+            onGo={setStep}
           />
         )}
         {step === "grade" && bank && (
@@ -344,8 +376,9 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
             key={bank.id}
             bank={bank}
             health={health}
-            run={mine}
+            run={health?.sample_first && isSample(mine) ? null : mine}
             defaults={shell?.runDefaults}
+            sampleFirst={needsSample ? (health?.sample_first ?? null) : null}
             onSettings={shell?.settings ? () => setShowSettings(true) : undefined}
             onError={setError}
             onStarted={onStarted}
@@ -766,6 +799,7 @@ function GradeStep({
   health,
   run,
   defaults,
+  sampleFirst,
   onSettings,
   onError,
   onStarted,
@@ -777,6 +811,8 @@ function GradeStep({
   health: Health | null;
   run: Run | null;
   defaults?: { k: number; effort: string; concurrency: number };
+  /** Why grading everything waits (no sample round of the current rubric yet), or null. */
+  sampleFirst?: string | null;
   onSettings?: () => void;
   onError: (m: string) => void;
   onStarted: (r: Run) => void;
@@ -885,6 +921,15 @@ function GradeStep({
                 </button>
               </div>
             )}
+          </>
+        ) : sampleFirst && blockers.length === 0 ? (
+          <>
+            <p className="g-callout">{sampleFirst}</p>
+            <div className="g-row">
+              <button className="g-primary" onClick={() => onGo("sample")}>
+                Go to Sample
+              </button>
+            </div>
           </>
         ) : blockers.length > 0 ? (
           <>
