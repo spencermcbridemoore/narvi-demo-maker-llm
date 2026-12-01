@@ -40,9 +40,36 @@ export type Grading = {
   reasoning?: boolean | null;
 };
 
+export type ReviewSettings = { threshold: number; share: number; floor: number; least_random: number };
+
+export type ReviewItem = { response_id: string; part: "random" | "flagged"; round: number; checked: boolean; changed_item: boolean };
+export type ReviewView = {
+  run_id: string;
+  summary: string;
+  items: ReviewItem[];
+  checked: number;
+  total: number;
+  random_done: boolean;
+  estimate: {
+    random_answers: number;
+    checked_random: number;
+    graded: number;
+    changed: number;
+    by_item: Record<string, number>;
+    share: number | null;
+    unchecked_grades: number;
+    likely_wrong: number | null;
+    sentence: string;
+  };
+  settings: ReviewSettings & { seed: number };
+  answers: number;
+  carried: { kept: number; changed_item: number } | null;
+};
+
 export type SettingsView = {
   providers: ProviderView[];
   grading: Grading;
+  review: ReviewSettings;
   kinds: Record<Kind, { label: string; address: string; needs_key: boolean }>;
   efforts: string[];
   azure_api_version: string;
@@ -106,6 +133,9 @@ export const saveGrading = (g: Grading) => call<SettingsView>("/settings/grading
 export const saveProvider = (p: ProviderInput) => call<SettingsView & { id: string }>("/providers", "POST", p);
 export const deleteProvider = (id: string) => call<SettingsView>(`/providers/${encodeURIComponent(id)}`, "DELETE");
 export const deleteKey = (id: string) => call<SettingsView>(`/providers/${encodeURIComponent(id)}/key`, "DELETE");
+export const saveReviewSettings = (r: ReviewSettings) => call<SettingsView>("/settings/review", "PUT", r);
+export const openReview = (runId: string) => call<ReviewView>(`/review/${encodeURIComponent(runId)}`, "POST");
+export const moreReview = (runId: string) => call<ReviewView>(`/review/${encodeURIComponent(runId)}/more`, "POST");
 export const testProvider = (id: string, model = "") =>
   call<TestResult>(`/providers/${encodeURIComponent(id)}/test`, "POST", { model });
 

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import { api, itemsFor, type Bank, type BankSummary, type Example, type Health, type Run, type RunSummary } from "./api";
+import { api, itemsFor, type Bank, type BankSummary, type Estimate, type Example, type Health, type Run, type RunSummary } from "./api";
 import {
   describePrepared,
   download,
@@ -39,7 +39,7 @@ import { SampleStep } from "./Sample";
 import { errMsg, fmtInt } from "./util";
 import "./grader.css";
 
-type Step = "problem" | "rubric" | "responses" | "sample" | "grade" | "results";
+type Step = "problem" | "rubric" | "responses" | "sample" | "grade" | "review" | "results";
 const STEPS: { id: Step; label: string }[] = [
   { id: "problem", label: "1 · Problem" },
   { id: "rubric", label: "2 · Rubric" },
@@ -54,7 +54,8 @@ const SAMPLE_STEPS: { id: Step; label: string }[] = [
   { id: "responses", label: "3 · Responses" },
   { id: "sample", label: "4 · Sample" },
   { id: "grade", label: "5 · Grade all" },
-  { id: "results", label: "6 · Review & export" },
+  { id: "review", label: "6 · Review" },
+  { id: "results", label: "7 · Results & export" },
 ];
 const isSample = (r: { config: { kind?: string } } | null | undefined) => r?.config.kind === "sample";
 const DEFAULT_HARD_FLAGS = ["error", "tie", "quote_missing", "no_evidence", "addresses_grader"];
@@ -99,9 +100,20 @@ export type Shell = {
   runDefaults?: { k: number; effort: string; concurrency: number };
   /** Ask before the page is closed while grading runs (in the browser; the window asks itself). */
   confirmLeave?: boolean;
+  /** The desktop's Review screen (after grading everything). */
+  review?: (args: {
+    bank: Bank;
+    runs: RunSummary[];
+    idMap: Record<string, string>;
+    onGo: (step: "rubric" | "results" | "grade") => void;
+    onError: (m: string) => void;
+    onRunChange: (r: Run) => void;
+  }) => ReactNode;
 };
 
 export default function GraderApp({ shell }: { shell?: Shell } = {}) {
+  const shellRef = useRef(shell);
+  shellRef.current = shell;
   const [health, setHealth] = useState<Health | null>(null);
   const [examples, setExamples] = useState<Example[]>([]);
   const [bank, setBank] = useState<Bank | null>(null);
@@ -129,7 +141,7 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
     setRun(r);
     setIdMap(idMaps.current[b.id] ?? {});
     saveSession({ assessmentId: b.id, runId: r?.id });
-    if (r) setStep(isSample(r) ? "sample" : r.status === "running" ? "grade" : "results");
+    if (r) setStep(isSample(r) ? "sample" : r.status === "running" ? "grade" : shellRef.current?.review ? "review" : "results");
     else if (b.rubric_status === "approved" && !isLegacy(b)) setStep(b.responses.length ? "grade" : "responses");
     else setStep("rubric");
   }, []);
@@ -181,7 +193,7 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
   useEffect(() => {
     if (prevStatus.current === "running" && run && run.status !== "running") {
       refreshBank(run.assessment_id);
-      if (run.status === "done") setStep((s) => (s === "grade" ? "results" : s));
+      if (run.status === "done") setStep((s) => (s === "grade" ? (shell?.review && !isSample(run) ? "review" : "results") : s));
     }
     prevStatus.current = run?.status;
   }, [run, refreshBank]);
@@ -224,7 +236,8 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
   };
 
   const mine = run && bank && run.assessment_id === bank.id ? run : null;
-  const reachable = (s: Step) => s === "problem" || (!!bank && (s !== "results" || !!mine));
+  const reachable = (s: Step) =>
+    s === "problem" || (!!bank && (s !== "results" || !!mine) && (s !== "review" || runs.some((r) => !isSample(r))));
   const steps = health?.sample_first ? SAMPLE_STEPS : STEPS;
   // Grading everything waits for a sample round of the rubric as it is now (where the server asks for one).
   const needsSample =
@@ -370,6 +383,18 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
             onError={setError}
             onGo={setStep}
           />
+        )}
+        {step === "review" && bank && shell?.review && (
+          <>
+            {shell.review({
+              bank,
+              runs,
+              idMap,
+              onGo: setStep,
+              onError: setError,
+              onRunChange: setRun,
+            })}
+          </>
         )}
         {step === "grade" && bank && (
           <GradeStep
@@ -825,8 +850,20 @@ function GradeStep({
   const [concurrency, setConcurrency] = useState(defaults?.concurrency ?? 6);
   const [maxResponses, setMaxResponses] = useState("");
   const [busy, setBusy] = useState(false);
+  const [estimate, setEstimate] = useState<Estimate | null>(null);
   const running = run?.status === "running";
   const blockers = bank.check.grade_blockers;
+  const desktopFlow = !!health?.sample_first;
+
+  // Where grading everything follows a sample round: the calls it makes, and from the sample's
+  // measured speed and tokens, about how long and how much.
+  useEffect(() => {
+    if (!desktopFlow || sampleFirst || blockers.length) return;
+    api
+      .estimate({ assessment_id: bank.id, k, effort, concurrency, problem_ids: null, max_responses: maxResponses ? Number(maxResponses) : null })
+      .then(setEstimate)
+      .catch(() => setEstimate(null));
+  }, [desktopFlow, sampleFirst, blockers.length, bank.id, bank.rubric_hash, k, effort, concurrency, maxResponses, running]);
 
   const { responses, pairs, blank, blankPairs } = useMemo(() => {
     const cap = maxResponses ? Math.max(1, Number(maxResponses)) : Infinity;
@@ -857,6 +894,7 @@ function GradeStep({
           concurrency,
           problem_ids: null,
           max_responses: maxResponses ? Number(maxResponses) : null,
+          carry_over: desktopFlow,
         }),
       );
     } catch (e) {
@@ -953,6 +991,15 @@ function GradeStep({
               {blank > 0 && ` ${plural(blank, "response has", "responses have")} no answer (empty or NA): 0 on every item, without a model call.`}{" "}
               Grading the same thing again is free, because answers are cached.
             </p>
+            {estimate && (
+              <p className="g-muted">
+                With rubric revision {bank.rubric_revision}: {plural(estimate.new, "new model call")}
+                {estimate.cached ? ` (${estimate.cached} come from the cache)` : ""}
+                {estimate.seconds != null ? `, about ${fmtDuration(estimate.seconds)}` : ""}
+                {estimate.cost != null ? (estimate.cost < 0.005 ? " and under $0.01" : ` and about $${estimate.cost.toFixed(2)}`) : ""}
+                {estimate.measured ? " (measured on the last sample round)" : ""}.
+              </p>
+            )}
             <div className="g-row">
               <button className="g-primary" disabled={busy || running || pairs === 0} onClick={start}>
                 {running ? "Grading…" : run ? "Grade again" : "Start grading"}
@@ -964,6 +1011,13 @@ function GradeStep({
       {run && <RunProgress run={run} onCancel={cancel} onResults={onResults} />}
     </StepLayout>
   );
+}
+
+function fmtDuration(seconds: number): string {
+  if (seconds < 1.5) return "a second";
+  if (seconds < 90) return `${Math.round(seconds)} seconds`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 90 ? `${minutes} minutes` : `${(seconds / 3600).toFixed(1)} hours`;
 }
 
 function RunProgress({ run, onCancel, onResults }: { run: Run; onCancel: () => void; onResults: () => void }) {

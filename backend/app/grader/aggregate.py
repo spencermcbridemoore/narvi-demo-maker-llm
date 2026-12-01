@@ -112,6 +112,27 @@ def resolve(cell: Cell, grader_directed: bool = False, no_answer: bool = False) 
     return cell
 
 
+def model_final(cell: Cell) -> int | None:
+    """The grade the model gave, before any teacher decision."""
+    if "no_answer" in cell.flags:
+        return 0
+    votes = [s.verdict for s in cell.samples if s.verdict is not None]
+    if not votes:
+        return None
+    ones = sum(votes)
+    return TIE_DEFAULT if ones * 2 == len(votes) else int(ones * 2 > len(votes))
+
+
+def flagged(cell: Cell, threshold: float) -> bool:
+    """Would the model's grade send this cell to review (low confidence or a hard flag),
+    whatever the teacher has decided since?"""
+    if "no_answer" in cell.flags:
+        return False
+    if any(f in HARD_FLAGS for f in cell.flags):
+        return True
+    return cell.confidence is not None and cell.confidence < threshold
+
+
 def needs_review(cell: Cell, threshold: float) -> bool:
     if cell.override is not None:
         return False

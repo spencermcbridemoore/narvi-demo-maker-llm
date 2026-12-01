@@ -42,7 +42,7 @@ window, a local server that only that window can use, and the data in
 [DESKTOP_PLAN.md](DESKTOP_PLAN.md). Built so far: the shell (Phase 1: loading the files
 and the rubric step work as in the web app) and model providers (Phase 2: Settings, keys in
 Windows Credential Manager, Test connection, grading with the chosen model). AI drafting
-is off. Phase 3 adds sample rounds.
+is off. Phase 3 adds sample rounds, Phase 4 the review.
 
 **Sample** (the step before "Grade all"): grade a few answers first, spread across the
 versions (5 to 30, default 10; from the answers with a human's grades when the export has
@@ -52,6 +52,15 @@ a summary says how far the AI and the human agree, item by item. Edit the rubric
 "Same answers again" (only changed items cost anything; the button says how many calls)
 or "New sample". Grade all opens once the rubric as it is now has had a sample round. The
 Rubric step's side box can save the rubric as a rubric file (YAML).
+
+**Review** (after "Grade all"): every answer with a low-confidence item or a flag, plus
+random unflagged answers (at least 30; together at least 10% of the answers or 30), the
+random ones first, because most of the AI's mistakes are unanimous and only a random look
+finds them. One answer at a time: switch a grade, say why in your own words, Checked. After
+the random part the screen says what share of grades you changed and so about how many of
+the unchecked grades may be wrong. Then: change the rubric and grade again (your decisions
+carry over where the item and the answer are unchanged), review another sample of new
+answers, or export. The review numbers are in Settings' side box.
 
 **Settings** opens by itself on the first start, and later from "⚙ Settings" in the
 header. Paste the UCF Orion key and choose **Save and test**: the key goes to Windows

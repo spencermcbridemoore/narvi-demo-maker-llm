@@ -662,8 +662,9 @@ class RunIn(BaseModel):
     problem_ids: list[Text] | None = None
     max_responses: int | None = Field(None, ge=1)
     kind: Literal["full", "sample"] = "full"
-    response_ids: list[Text] | None = Field(None, max_length=1000)
+    response_ids: list[Text] | None = Field(None, max_length=100000)
     seed: int | None = None
+    carry_over: bool = False
 
 
 @router.post("/runs")
@@ -687,7 +688,29 @@ async def create_run(body: RunIn):
 async def estimate_run(body: RunIn):
     """How many model calls this run would make, and how many the cache already answers."""
     a = _assessment(body.assessment_id)
-    return runner.estimate(a, runner.RunConfig(**body.model_dump(exclude={"assessment_id"})))
+    out = runner.estimate(a, runner.RunConfig(**body.model_dump(exclude={"assessment_id"})))
+    # Time and cost from the bank's last sample round that made model calls (its measured
+    # speed and tokens per call), where there is one; the price only for models with one.
+    from .batch import _cost, _price
+
+    out["measured"] = out["seconds"] = out["cost"] = None
+    for head in runner.sample_rounds(a.id):
+        new = (head.get("done_calls") or 0) - (head.get("cached_calls") or 0)
+        if head.get("status") != "done" or new <= 0 or not head.get("finished"):
+            continue
+        usage = head.get("usage") or {}
+        sample_parallel = (head.get("config") or {}).get("concurrency") or body.concurrency
+        per_call = (head["finished"] - head["started"]) / new
+        out["measured"] = {
+            "seconds_per_call": per_call, "parallel": sample_parallel,
+            "input_tokens_per_call": usage.get("input_tokens", 0) / new,
+            "output_tokens_per_call": usage.get("output_tokens", 0) / new,
+        }
+        out["seconds"] = out["new"] * per_call * sample_parallel / body.concurrency
+        cost = _cost({k: v / new * out["new"] for k, v in usage.items()}, _price(out["model"] or "", None))
+        out["cost"] = round(cost, 2) if cost is not None else None
+        break
+    return out
 
 
 class SampleIn(BaseModel):
@@ -758,6 +781,27 @@ async def run_agreement(rid: str):
     """The run's grades against the human's grades in the file, item by item."""
     run = _run(rid)
     return sample.agreement(run, _assessment(run.assessment_id))
+
+
+class DecideIn(BaseModel):
+    response_id: Text
+    grades: dict[Text, int | None] = Field(default_factory=dict)        # item key -> 0/1, None = the AI's
+    justifications: dict[Text, Text] = Field(default_factory=dict)       # item key -> the instructor's words
+    checked: bool | None = None
+
+
+@router.post("/runs/{rid}/decide")
+async def decide(rid: str, body: DecideIn):
+    """The instructor's decisions on one answer: grades, justifications, checked."""
+    run = _run(rid)
+    if run.status == "running":
+        raise _stop(409, "Wait for grading to finish before reviewing.")
+    if any(v not in (None, 0, 1) for v in body.grades.values()):
+        raise _stop(422, "A grade is 0 or 1.")
+    cells = runner.decide(rid, body.response_id, body.grades, body.justifications, body.checked)
+    if not cells:
+        raise _stop(404, "That answer is not in this run.")
+    return [c.compact() for c in cells]
 
 
 @router.post("/runs/{rid}/override")

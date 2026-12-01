@@ -4,9 +4,9 @@ Proposed 2026-11-24 and agreed with every default on 2026-11-30. This file is th
 desktop grader. Update it when a decision changes; do not let it drift. The web grader's plan is
 [GRADER_PLAN.md](GRADER_PLAN.md), and [GRADER.md](GRADER.md) describes what is built.
 
-- **Status:** Phases 1 (the shell, PR #11) and 2 (providers, PR #12) are merged into
-  `grader-mvp` (sections 14 and 15). Phase 3 (sample rounds) is built on branch
-  `desktop-p3-sample` (section 16); its gate passed.
+- **Status:** Phases 1 to 3 (the shell, providers, sample rounds; PRs #11 to #13) are merged
+  into `grader-mvp` (sections 14 to 16). Phase 4 (review) is built on branch
+  `desktop-p4-review` (section 17); its gate is partly done (see there).
 - **Each phase:** its own branch off `grader-mvp`, one PR into `grader-mvp`, runnable with tests
   at the end, and the owner's OK before the next. Ask before every commit, push and PR. Nothing
   here touches the server: the web grader on Jetstream2 stays as it is.
@@ -510,3 +510,93 @@ time), each one opens. Grade all opens once the current rubric has had a finishe
 with a rubric edit between them: round 1 (revision 1) 150 votes, 15 of them already cached from
 Phase 2's gate run; round 2 (revision 2) 150 votes, 120 from the cache, so 30 new calls (the
 changed item); none failed. The key is in no file of the data folder.
+
+## 17. Phase 4 as built (2026-12-01)
+
+**New files.**
+- `backend/app/desktop/review.py`: the review rule (section 5): `compose` (the random part,
+  spread across versions and shuffled, and the flagged part), `build` (a run's review, kept on
+  the run with its seed), `more` (another sample of new answers), `estimate` (what the random part
+  says about the unchecked grades) and `view`.
+- `frontend/src/desktop/Review.tsx`: the Review screen with the Next step choices.
+- Tests: `backend/tests/test_desktop_review.py` (14).
+
+**Changes to shared code** (the web app and batch behave as before; their tests pass unchanged):
+- A grade carries the instructor's `justification`, a `reviewed` mark and `previous` (their
+  decision on an earlier run when the item's wording changed since), saved with the run like
+  overrides. `POST /grader/api/runs/{id}/decide` sets an answer's grades (None: the AI's grade
+  stands), justifications and checked mark in one call.
+- `aggregate.model_final` (the model's grade before any decision) and `aggregate.flagged` (low
+  confidence or a hard flag, whatever was decided since).
+- `RunConfig.carry_over` (the desktop sends it for Grade all): a full run takes the decisions of
+  the bank's last full run where the answer's text (its fingerprint) and the item's wording (the
+  runs' rubric copies) are unchanged; for a changed item it keeps only `previous`, and the answer
+  is flagged for review (decision 5). `Run.carried` counts both; `Run.review` holds the review.
+- `POST /runs/estimate` adds the last sample round's measured seconds and tokens per call, and
+  from them about how long and (for models with a price) how much grading everything takes.
+- UI: where the server asks for a sample first, the steps are Problem, Rubric, Responses, Sample,
+  Grade all, **Review**, Results & export; a finished full run opens Review. Grade all shows the
+  estimate ("6 new model calls (60 come from the cache), about a second and under $0.01, measured
+  on the last sample round").
+- Desktop: `/desktop/api/review/{run}` (open: made once, then the same), `/review/{run}/more`,
+  `PUT /desktop/api/settings/review`; Settings' side box gains the review numbers (threshold
+  80%, 10%, 30, R = 30), stored in `settings.json`.
+
+**The Review screen.** "64 answers: 30 picked at random, 34 with low confidence or a flag", a
+progress bar and a dot per answer (amber ring: flagged; green: checked). One answer at a time: its
+text with the AI's quotes highlighted; per item the statement, the AI's grade and votes, a
+Credit / No credit switch, the AI's reason (every vote on a click), the earlier decision when the
+item was reworded, and a box for the instructor's own words; "Checked, next", Back, Skip for now.
+Once random answers are checked: "You changed 9 of 150 grades in the random part (6%), mostly
+Item 1. About that share of the 1,200 unchecked grades may be wrong: about 72." Next step: Change
+the rubric and grade again (decisions carry over), Review another sample (new answers, 10% or 30),
+Export (the Results screen; student messages come with Phase 5).
+
+**Decided while building.**
+- Answers whose decision did not carry over (a reworded item) count as flagged: they are reviewed
+  with the flagged answers.
+- The estimate compares the AI's own grade with the instructor's only on checked random answers,
+  and applies that share to the grades nobody checked (all random answers come from unflagged
+  answers, as the unchecked ones do).
+- A review keeps the numbers it was made with; changed settings apply to the next run's review.
+- Carry-over needs the same answer text, not only the same one-time id (ids start again at S001
+  with every upload).
+
+**Checked.**
+- Backend tests: 190 passed, 4 skipped (14 new): the size rule (many answers, few, all flagged,
+  none flagged, more flagged than the target), the random part never empty when unflagged answers
+  exist, spread and repeatable by seed, flags (low confidence, a hard flag, a reworded item; never
+  no-answer); through the API with the fake provider: Grade all's estimate with the measured speed,
+  a review that reopens with the same answers (also read back from disk), decisions with
+  justifications and checked marks, the estimate's numbers and sentence, undo, no other sample
+  once every answer is in, sample rounds not reviewable, another sample with only new answers,
+  carry-over (kept for the unchanged item; only `previous` for the reworded one, whose answers go
+  back to review; nothing without `carry_over`), and nothing kept when the answer text changed.
+  Frontend: 23 tests.
+- Offline replay of the rule on the batch tool's runs (counts only, 200 seeds each;
+  `scratch/grading-runs/Graded_Written_Responses/review-replay.md`, git-ignored). On the 144
+  human-graded Q7 answers, gpt-5-mini: 30 random + 89 flagged answers; the review shows about 197
+  of the model's 235 errors (84%): 155 in the flagged part and about 42 (33-50) in the random part.
+  The random part estimates 28% (25-31%) of the unchecked grades wrong; the true share is 31%.
+  Across 18 runs on Q7 (some partial) and 12 on Q6, where grades were left unchecked, the
+  estimate lands within 8 points of the true share, usually within 4 and more often a little low;
+  the review shows 41% to 100% of the errors, depending on how many answers a model flags.
+- Fidelity: Q7's 144 human-graded answers uploaded as the page does (its own `csv.ts`), graded
+  through the desktop's API with an Azure `gpt-5-mini` provider at an address where nothing
+  listens and a copy of the batch cache: all 2,160 calls from the cache, none failed, prompt
+  `21999e7c82`; agreement 0.6736, kappa 0.3668, 181 too strict, 54 too generous over 720 grades,
+  exactly the batch report's numbers.
+- In a browser with the made-up bank and the fake provider: Grade all's estimate, the run, Review
+  opening by itself (11 random answers), a changed grade with a note, Checked, the estimate
+  sentence and the next answer.
+- The build: a 47 MB folder, a 25.4 MB zip; the smoke test passes.
+
+**The owner's gate (2026-12-01): partly done; committed at the owner's request for testing by
+the advisor and others.** A fresh Q7 bank: a 5-answer sample round (75 calls), then Grade all on
+`@aoai-general/gpt-5.4-mini`: 3,405 calls (373 from the cache), none failed. Its review: 30
+random and 161 flagged answers of 227 (116 with a 2-to-1 split on some item, 45 only with a quote
+not found word for word in the answer). The owner checked 21 answers (105 grades) and changed
+none. **Not checked yet:** changed grades and the estimate they give, Review another sample, and
+Change the rubric and grade again (carry-over) in the built app; the owner found the flagged
+answers hard to judge as borderline, because the card does not say which item was flagged or
+why (a follow-up).

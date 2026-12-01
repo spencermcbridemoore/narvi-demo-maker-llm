@@ -4,6 +4,7 @@
                 (the models it lists, which of them take a reasoning effort)
     grading     the grading model (provider and model), its effort, votes per item and
                 parallel calls: what the Grade step starts with
+    review      the review rule's numbers (threshold, 10%, 30, R)
 
 Keys live in Windows Credential Manager (keys.py), never here.
 """
@@ -45,10 +46,22 @@ class Grading(BaseModel):
     parallel: int = Field(6, ge=1, le=32)
 
 
+class Review(BaseModel):
+    """The review rule's numbers (review.py): the vote threshold below which an item is
+    flagged, and the size of the review: the larger of share x answers and floor, with at
+    least ``least_random`` random answers."""
+
+    threshold: float = Field(0.8, ge=0.5, le=1.0)
+    share: float = Field(0.10, ge=0.0, le=1.0)
+    floor: int = Field(30, ge=0, le=1000)
+    least_random: int = Field(30, ge=1, le=1000)
+
+
 class Settings(BaseModel):
     version: int = 1
     providers: list[Provider] = Field(default_factory=list)
     grading: Grading = Field(default_factory=Grading)
+    review: Review = Field(default_factory=Review)
 
     def provider(self, provider_id: str) -> Provider | None:
         return next((p for p in self.providers if p.id == provider_id), None)

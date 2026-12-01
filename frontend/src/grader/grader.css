@@ -377,3 +377,17 @@ p.small, span.small { padding: 0; }
 .g-sample-table summary { cursor: pointer; }
 .g-match { color: #86efac; font-weight: 700; }
 .g-mismatch { color: #fca5a5; font-weight: 700; }
+
+/* The desktop's Review screen (src/desktop/Review.tsx). */
+.g-review-jump { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+.g-dot { width: 14px; height: 14px; padding: 0; border-radius: 50%; border: 1px solid rgba(148, 163, 184, 0.5); background: transparent; cursor: pointer; }
+.g-dot.flagged { border-color: #fbbf24; }
+.g-dot.checked { background: #86efac; border-color: #86efac; }
+.g-dot.current { outline: 2px solid var(--accent); outline-offset: 1px; }
+.g-review-item { border-top: 1px solid rgba(148, 163, 184, 0.15); padding-top: 8px; margin-top: 10px; }
+.g-switch { display: inline-flex; border: 1px solid rgba(148, 163, 184, 0.35); border-radius: 8px; overflow: hidden; }
+.g-switch button { background: transparent; border: 0; padding: 5px 12px; color: inherit; cursor: pointer; font-size: 0.85rem; }
+.g-switch button.on.credit { background: #166534; color: #dcfce7; }
+.g-switch button.on.nocredit { background: #475569; color: #f1f5f9; }
+.g-justify { width: 100%; margin-top: 6px; font: inherit; font-size: 0.85rem; }
+.g-estimate { margin-top: 10px; }

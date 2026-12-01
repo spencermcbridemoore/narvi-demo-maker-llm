@@ -185,6 +185,11 @@ export type CellCompact = {
   flags: string[];
   resolved_by: string;
   override: number | null;
+  /** The instructor's own words for the grade, and whether they checked it. */
+  justification?: string;
+  reviewed?: boolean;
+  /** Their decision on an earlier run, when the item's wording changed since. */
+  previous?: { final: number | null; justification: string } | null;
 };
 export type Cell = CellCompact & { samples: Sample[] };
 
@@ -198,6 +203,8 @@ export type RunConfig = {
   kind?: "full" | "sample";
   response_ids?: string[] | null;
   seed?: number | null;
+  /** Take the instructor's decisions over from the last full run (unchanged answers and items). */
+  carry_over?: boolean;
   /** The model and who served it, when the desktop chose them. */
   model?: string | null;
   provider?: string | null;
@@ -236,6 +243,8 @@ export type RunSummary = {
   provider?: string;
   /** The kind of repeated failure that stopped the run (bad_key, usage_limit, ...). */
   stop_kind?: string | null;
+  /** How many of the instructor's decisions came over from the last full run. */
+  carried?: { kept: number; changed_item: number } | null;
 };
 export type Run = RunSummary & {
   cells: CellCompact[];
@@ -264,7 +273,18 @@ export type Health = {
   sample_sizes?: { min: number; max: number; default: number };
 };
 
-export type Estimate = { answers: number; grades: number; calls: number; cached: number; new: number; model: string };
+export type Estimate = {
+  answers: number;
+  grades: number;
+  calls: number;
+  cached: number;
+  new: number;
+  model: string;
+  /** From the last sample round that made calls: its speed and tokens per call. */
+  measured?: { seconds_per_call: number; parallel: number; input_tokens_per_call: number; output_tokens_per_call: number } | null;
+  seconds?: number | null;
+  cost?: number | null;
+};
 export type SamplePick = { response_ids: string[]; seed: number; available: number; human_only: boolean; repeated: number };
 export type AgreementStats = {
   n: number;
@@ -477,6 +497,10 @@ export const api = {
   override: (rid: string, instance_id: string, final: number | null) =>
     call<CellCompact>(`/runs/${rid}/override`, post({ instance_id, final })),
   cancel: (rid: string) => call<RunSummary>(`/runs/${rid}/cancel`, post()),
+  decide: (
+    rid: string,
+    body: { response_id: string; grades: Record<string, number | null>; justifications: Record<string, string>; checked: boolean | null },
+  ) => call<CellCompact[]>(`/runs/${rid}/decide`, post(body)),
   metrics: (rid: string) => call<Metrics>(`/runs/${rid}/metrics`),
   predictionsUrl: (rid: string) => `${BASE}/runs/${rid}/predictions.csv`,
 };

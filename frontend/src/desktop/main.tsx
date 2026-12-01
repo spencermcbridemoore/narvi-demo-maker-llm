@@ -9,6 +9,7 @@ import { ErrorBoundary } from "../ErrorBoundary";
 import GraderApp, { type Shell } from "../grader/GraderApp";
 import { setLaunchToken } from "../grader/api";
 import { desktopInfo, getSettings, quitDesktop, type DesktopInfo, type SettingsView } from "./desktop";
+import Review from "./Review";
 import Settings from "./Settings";
 import { takeToken } from "./token";
 import "../styles.css";
@@ -72,6 +73,7 @@ function Desktop() {
     openSettings: info.needs_setup,
     confirmLeave: info.mode === "browser",
     runDefaults: g ? { k: g.votes, effort: g.effort, concurrency: g.parallel } : undefined,
+    review: (args) => <Review {...args} />,
     settings: (close, changed) => (
       <Settings
         dataFolder={info.data_folder}
