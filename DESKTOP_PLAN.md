@@ -600,3 +600,13 @@ none. **Not checked yet:** changed grades and the estimate they give, Review ano
 Change the rubric and grade again (carry-over) in the built app; the owner found the flagged
 answers hard to judge as borderline, because the card does not say which item was flagged or
 why (a follow-up).
+
+**Follow-up (2026-12-01, branch `desktop-p4-flag-reasons`): why an answer is in the review.** The
+Review card now says it: "Picked at random: nothing flagged it", or "Flagged because: Item 1: the
+votes split 2 to 1, a quote the AI used is not in the answer; Item 2: ...". Each flagged item gets
+an amber edge and its reasons in words (a split, a tie, a failed vote, a quote not found, credit
+without a quote, an answer that speaks to the grader, a reworded item), with the quotes that are
+not found in the answer listed. `frontend/src/desktop/flags.ts` (4 tests in `flags.test.ts`); the
+fake provider gained two made-up models for it (one unsure, one that misquotes). Checked in a
+browser with those models: 11 flagged answers, each with its reasons. Frontend 27 tests, backend
+190 passed / 4 skipped; build and smoke test pass.

@@ -56,7 +56,9 @@ Rubric step's side box can save the rubric as a rubric file (YAML).
 **Review** (after "Grade all"): every answer with a low-confidence item or a flag, plus
 random unflagged answers (at least 30; together at least 10% of the answers or 30), the
 random ones first, because most of the AI's mistakes are unanimous and only a random look
-finds them. One answer at a time: switch a grade, say why in your own words, Checked. After
+finds them. One answer at a time, with why it is there (picked at random, or which items
+flagged it and why: a split vote, a quote not found in the answer, ...): switch a grade,
+say why in your own words, Checked. After
 the random part the screen says what share of grades you changed and so about how many of
 the unchecked grades may be wrong. Then: change the rubric and grade again (your decisions
 carry over where the item and the answer are unchanged), review another sample of new

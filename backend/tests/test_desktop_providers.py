@@ -175,7 +175,13 @@ def _handler(fake: Fake):
             user = next(m["content"] for m in body["messages"] if m["role"] == "user")
             answer = user.split("<response>")[-1].split("</response>")[0].strip() if "<response>" in user else ""
             credit = "gravity" in answer.lower() or "earth" in answer.lower()
-            verdict = {"comparison": "Made-up comparison.", "evidence": [answer[:20]] if answer else [],
+            evidence = [answer[:20]] if answer else []
+            if "split" in model:            # a model that is unsure: every third vote disagrees
+                with fake.lock:
+                    credit = credit != (fake.chat_calls % 3 == 0)
+            if "misquote" in model:         # a model that quotes words the answer does not contain
+                evidence = ["words the student never wrote"]
+            verdict = {"comparison": "Made-up comparison.", "evidence": evidence,
                        "verdict": "credit" if credit else "no_credit"}
             return self._send(200, {
                 "id": "chatcmpl-fake", "object": "chat.completion", "created": int(time.time()), "model": model,

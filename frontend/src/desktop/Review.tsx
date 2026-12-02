@@ -8,6 +8,7 @@ import { api, type Bank, type Cell, type Run, type RunSummary } from "../grader/
 import { highlight } from "../grader/Results";
 import { displayId, errMsg } from "../grader/util";
 import { moreReview, openReview, type ReviewView } from "./desktop";
+import { flagReasons } from "./flags";
 
 export type ReviewArgs = {
   bank: Bank;
@@ -135,6 +136,8 @@ export default function Review({ bank, runs, idMap, onGo, onError, onRunChange }
               : `Flagged answer ${view.items.filter((i) => i.part === "flagged").indexOf(item) + 1} of ${view.items.filter((i) => i.part === "flagged").length}`
           }
           checked={item.checked}
+          part={item.part}
+          threshold={view.settings.threshold}
           busy={busy}
           onBack={at > 0 ? () => setAt(at - 1) : undefined}
           onSkip={at < view.items.length - 1 ? () => setAt(at + 1) : undefined}
@@ -180,6 +183,57 @@ export default function Review({ bank, runs, idMap, onGo, onError, onRunChange }
   );
 }
 
+/** Why this answer is in the review: picked at random, or which items flagged it and why. */
+function WhyHere({
+  part,
+  items,
+  cells,
+  threshold,
+}: {
+  part: "random" | "flagged";
+  items: { key: string; label: string }[];
+  cells: Record<string, Cell>;
+  threshold: number;
+}) {
+  const flagged = items
+    .map((it) => ({ label: it.label, reasons: flagReasons(cells[it.key], threshold) }))
+    .filter((x) => x.reasons.length);
+  if (part === "random")
+    return (
+      <p className="g-why">
+        <strong>Picked at random:</strong> nothing flagged it. Check every item: a random answer is how the AI's confident
+        mistakes show up.
+      </p>
+    );
+  if (!flagged.length)
+    return (
+      <p className="g-why">
+        <strong>Flagged when the review was made;</strong> nothing flags it now.
+      </p>
+    );
+  return (
+    <p className="g-why flagged">
+      <strong>Flagged because:</strong>{" "}
+      {flagged.map((x, i) => (
+        <span key={x.label}>
+          {i > 0 && "; "}
+          {x.label}: {x.reasons.map((r) => (r.code === "split" ? r.text.replace(": the model was unsure.", "").replace(/^The /, "the ") : (SHORT[r.code] ?? r.text))).join(", ")}
+        </span>
+      ))}
+      . Look at {flagged.length === 1 ? "that item" : "those items"} first (marked below).
+    </p>
+  );
+}
+
+const SHORT: Record<string, string> = {
+  reworded: "the item was reworded since your decision",
+  error: "a vote failed",
+  tie: "the votes tied",
+  quote_missing: "a quote the AI used is not in the answer",
+  no_evidence: "credit without a quote",
+  addresses_grader: "the answer speaks to the grader",
+};
+
 function AnswerCard({
   bank,
   run,
@@ -187,6 +241,8 @@ function AnswerCard({
   responseId,
   label,
   checked,
+  part,
+  threshold,
   busy,
   onBack,
   onSkip,
@@ -198,6 +254,8 @@ function AnswerCard({
   responseId: string;
   label: string;
   checked: boolean;
+  part: "random" | "flagged";
+  threshold: number;
   busy: boolean;
   onBack?: () => void;
   onSkip?: () => void;
@@ -247,14 +305,16 @@ function AnswerCard({
         </h3>
         {checked && <span className="g-ok">Checked</span>}
       </div>
+      {Object.keys(cells).length > 0 && <WhyHere part={part} items={items} cells={cells} threshold={threshold} />}
       <div className="g-response">{highlight(response.text, quotes)}</div>
       {items.map((it) => {
         const c = cells[it.key];
         const ai = modelFinal(c);
         const mine = grades[it.key] ?? ai;
         const winning = (c?.samples ?? []).find((s) => s.verdict === ai);
+        const reasons = flagReasons(c, threshold);
         return (
-          <div className="g-review-item" key={it.key}>
+          <div className={"g-review-item" + (reasons.length ? " flagged" : "")} key={it.key}>
             <div className="g-row between">
               <strong title={it.text}>
                 {it.label}: <span className="g-muted">{it.text.length > 140 ? `${it.text.slice(0, 140)}…` : it.text}</span>
@@ -262,8 +322,7 @@ function AnswerCard({
             </div>
             <div className="g-row">
               <span className="g-muted small">
-                AI: {ai === 1 ? "Credit" : ai === 0 ? "No credit" : "no grade"} {c?.votes ? `(${c.votes})` : ""}
-                {c?.flags.filter((f) => f !== "split").length ? ` · ${c.flags.filter((f) => f !== "split").join(", ")}` : ""}
+                AI: {ai === 1 ? "Credit" : ai === 0 ? "No credit" : "no grade"} {c?.votes ? `(${c.votes} votes agree)` : ""}
               </span>
               <div className="g-switch" role="group" aria-label={`Grade for ${it.label}`}>
                 <button className={mine === 1 ? "on credit" : ""} onClick={() => setGrades({ ...grades, [it.key]: 1 })}>
@@ -275,6 +334,24 @@ function AnswerCard({
               </div>
               {mine !== ai && <span className="g-tag warn">changed by you</span>}
             </div>
+            {reasons.length > 0 && (
+              <ul className="g-flag-reasons">
+                {reasons.map((r) => (
+                  <li key={r.code}>
+                    {r.text}
+                    {r.quotes && r.quotes.length > 0 && (
+                      <ul>
+                        {r.quotes.map((q) => (
+                          <li key={q}>
+                            “{q}” <span className="g-muted">is not found in the answer</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
             {c?.previous && (
               <p className="g-hint">
                 Before the item was reworded you decided {c.previous.final === 1 ? "Credit" : "No credit"}
