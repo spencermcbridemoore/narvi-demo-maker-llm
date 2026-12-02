@@ -9,6 +9,9 @@ grade with (DESKTOP_PLAN.md sections 4 and 8).
     DELETE /desktop/api/providers/{id}         remove a provider and its key
     DELETE /desktop/api/providers/{id}/key     remove only its key
     POST   /desktop/api/providers/{id}/test    the three-stage Test connection
+    PUT    /desktop/api/settings/review        the review rule's numbers
+    POST   /desktop/api/review/{run}           a run's review (made once, with its seed; then the same)
+    POST   /desktop/api/review/{run}/more      another sample of answers not in the review yet
 
 Every refusal is ``{"detail": {"message": <a plain sentence>, "boxes": []}}``, as in the
 grader's own routes.
@@ -16,14 +19,15 @@ grader's own routes.
 
 from __future__ import annotations
 
+import os
 import time
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from ..grader import rubric, runner
-from . import keys, providers
-from .settings import EFFORTS, Grading, Provider, Settings, SettingsFile, valid_id
+from ..grader import rubric, runner, store
+from . import keys, providers, review
+from .settings import EFFORTS, Grading, Provider, Review, Settings, SettingsFile, valid_id
 
 NO_PROVIDER = ("No model provider is set up yet. Open Settings (the gear at the top right) to add "
                "one, for example UCF Orion.")
@@ -87,6 +91,7 @@ def view(settings: Settings) -> dict:
     chosen = settings.provider(g.provider_id) if g.provider_id else None
     return {
         "providers": out,
+        "review": settings.review.model_dump(),
         "grading": {**g.model_dump(),
                     "reasoning": providers.guess_reasoning(chosen, g.model) if chosen and g.model else None},
         "kinds": providers.KINDS,
@@ -118,7 +123,20 @@ class TestIn(BaseModel):
     model: str = Field("", max_length=300)
 
 
-def make_router(store: SettingsFile) -> APIRouter:
+def _labels(run) -> dict[str, str]:
+    return {item["key"]: item.get("label") or f"Item {item['key']}"
+            for v in (run.rubric_copy or {}).get("versions", []) for item in v.get("items", [])}
+
+
+def _versions(run) -> dict[str, str]:
+    try:
+        bank = store.get_assessment(run.assessment_id)
+    except Exception:
+        return {}
+    return {r.id: r.problem_id for r in bank.responses}
+
+
+def make_router(store_: SettingsFile) -> APIRouter:
     router = APIRouter(prefix="/desktop/api")
 
     def provider_or_404(settings: Settings, pid: str) -> Provider:
@@ -132,23 +150,64 @@ def make_router(store: SettingsFile) -> APIRouter:
 
     @router.get("/settings")
     async def get_settings():
-        return view(store.load())
+        return view(store_.load())
 
     @router.put("/settings/grading")
     async def put_grading(body: GradingIn):
-        settings = store.load()
+        settings = store_.load()
         if body.provider_id and settings.provider(body.provider_id) is None:
             raise _stop(422, "That provider is not set up.")
         if body.effort not in EFFORTS:
             raise _stop(422, f"Reasoning effort must be one of: {', '.join(EFFORTS)}.")
         settings.grading = Grading(provider_id=body.provider_id, model=body.model.strip(),
                                    effort=body.effort, votes=body.votes, parallel=body.parallel)
-        store.save(settings)
+        store_.save(settings)
         return view(settings)
+
+    @router.put("/settings/review")
+    async def put_review(body: Review):
+        settings = store_.load()
+        settings.review = body
+        store_.save(settings)
+        return view(settings)
+
+    def reviewable(rid: str):
+        try:
+            run = runner.get_run(rid)
+        except Exception:
+            raise _stop(404, "That run was not found.")
+        if (run.config.kind or "full") == "sample":
+            raise _stop(409, "A sample round is not reviewed here: grade everything first.")
+        if run.status == "running":
+            raise _stop(409, "Grading is still running. The review opens when it is done.")
+        return run
+
+    @router.post("/review/{rid}")
+    async def open_review(rid: str):
+        """The run's review: made the first time (with a seed of its own), then the same."""
+        run = reviewable(rid)
+        if run.review is None:
+            r = store_.load().review
+            seed = int.from_bytes(os.urandom(4), "big")
+            run.review = review.build(run, _versions(run), seed, r.threshold, r.share, r.floor, r.least_random)
+            runner.persist(run)
+        return review.view(run.review, run, _labels(run))
+
+    @router.post("/review/{rid}/more")
+    async def more_review(rid: str):
+        """Another random sample of answers not in the review yet (10% or 30, new answers only)."""
+        run = reviewable(rid)
+        if run.review is None:
+            raise _stop(409, "Open the review first.")
+        added = review.more(run.review, run, _versions(run))
+        if not added:
+            raise _stop(409, "Every answer is in the review already.")
+        runner.persist(run)
+        return review.view(run.review, run, _labels(run))
 
     @router.post("/providers")
     async def save_provider(body: ProviderIn):
-        settings = store.load()
+        settings = store_.load()
         if body.kind not in providers.KINDS:
             raise _stop(422, "Choose UCF Orion, Azure OpenAI or an OpenAI-compatible server.")
         address = providers.clean_address(body.kind, body.address or providers.KINDS[body.kind]["address"])
@@ -182,12 +241,12 @@ def make_router(store: SettingsFile) -> APIRouter:
                 keys.save(p.id, key)
             except Exception:
                 raise _stop(500, "The key could not be saved in Windows Credential Manager.")
-        store.save(settings)
+        store_.save(settings)
         return {"id": p.id, **view(settings)}
 
     @router.delete("/providers/{pid}")
     async def delete_provider(pid: str):
-        settings = store.load()
+        settings = store_.load()
         p = provider_or_404(settings, pid)
         if in_use_while_grading(settings, pid):
             raise _stop(409, "Grading is in progress with this provider. Wait for it to finish, or cancel it first.")
@@ -199,12 +258,12 @@ def make_router(store: SettingsFile) -> APIRouter:
         if settings.grading.provider_id == pid:
             settings.grading = Grading(effort=settings.grading.effort, votes=settings.grading.votes,
                                        parallel=settings.grading.parallel)
-        store.save(settings)
+        store_.save(settings)
         return view(settings)
 
     @router.delete("/providers/{pid}/key")
     async def delete_key(pid: str):
-        settings = store.load()
+        settings = store_.load()
         p = provider_or_404(settings, pid)
         if in_use_while_grading(settings, pid):
             raise _stop(409, "Grading is in progress with this provider. Wait for it to finish, or cancel it first.")
@@ -216,7 +275,7 @@ def make_router(store: SettingsFile) -> APIRouter:
 
     @router.post("/providers/{pid}/test")
     async def test_provider(pid: str, body: TestIn):
-        settings = store.load()
+        settings = store_.load()
         p = provider_or_404(settings, pid)
         try:
             key = keys.get(p.id)
@@ -225,7 +284,7 @@ def make_router(store: SettingsFile) -> APIRouter:
         model = body.model.strip() or (settings.grading.model if settings.grading.provider_id == pid else "")
         result = await providers.test_connection(p, key, model)
         # What the test found is kept for the Settings screen and for grading.
-        settings = store.load()
+        settings = store_.load()
         p = settings.provider(pid)
         if p is not None:
             if result.models:
@@ -237,7 +296,7 @@ def make_router(store: SettingsFile) -> APIRouter:
                 g = settings.grading
                 if not g.model and g.provider_id in ("", pid):
                     g.provider_id, g.model = pid, result.model
-            store.save(settings)
+            store_.save(settings)
         return {**result.as_dict(), "settings": view(settings)}
 
     return router

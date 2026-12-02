@@ -89,6 +89,9 @@ class RunConfig(BaseModel):
     kind: Literal["full", "sample"] = "full"
     response_ids: list[str] | None = None
     seed: int | None = None
+    # Take the instructor's decisions over from the bank's last full run where the answer
+    # and the item's wording are unchanged (decision 5).
+    carry_over: bool = False
 
 
 class Run(BaseModel):
@@ -113,6 +116,11 @@ class Run(BaseModel):
     # of failure that stopped the run, if one did (failures.SENTENCES).
     provider: str = ""
     stop_kind: str | None = None
+    # A host's review of this run (the desktop's review rule: which answers, its seed),
+    # kept with the run so it reopens with the same answers.
+    review: dict | None = None
+    # How many of the instructor's decisions came over from an earlier run (carry_over).
+    carried: dict | None = None
     # The rubric this run graded with. Runs saved before this was recorded have none.
     rubric_hash: str = ""
     rubric_revision: int = 0
@@ -167,6 +175,8 @@ def new_run(assessment: Assessment, config: RunConfig) -> Run:
         run.cells[iid] = Cell(instance_id=iid, response_id=resp.id, criterion_id=crit.id)
         if is_no_answer(resp.text):     # decided now: 0, no model call
             resolve(run.cells[iid], no_answer=True)
+    if config.carry_over and config.kind == "full":
+        carry_over(run, assessment)
     _RUNS[run.id] = run
     if chosen is not None:
         _CHOSEN[run.id] = chosen
@@ -374,6 +384,82 @@ def cancel(run_id: str) -> Run:
     if run.status == "running":
         run.status = "cancelled"
     return run
+
+
+def _item_words(copy: dict | None, problem_id: str, key: str) -> tuple | None:
+    """An item's wording as a run graded it (its rubric copy), or None."""
+    for version in (copy or {}).get("versions", []):
+        if version.get("id") == problem_id:
+            for item in version.get("items", []):
+                if item.get("key") == key:
+                    return (item.get("text", "").strip(), tuple(item.get("specifications") or []))
+    return None
+
+
+def last_full_run(assessment_id: str, before: str | None = None) -> Run | None:
+    """The bank's most recent full run with grades (not a sample round)."""
+    for head in summaries(assessment_id):
+        if head["id"] == before or (head.get("config") or {}).get("kind") == "sample":
+            continue
+        if head.get("status") in ("done", "cancelled", "error"):
+            try:
+                return get_run(head["id"])
+            except Exception:
+                continue
+    return None
+
+
+def carry_over(run: Run, assessment: Assessment) -> dict:
+    """Take the instructor's decisions over from the bank's last full run: where the answer's
+    text and the item's wording are unchanged, the changed grade, the justification and the
+    check mark; where the item's wording changed, only a note of the old decision
+    (``previous``), and the answer goes back to review."""
+    before = last_full_run(assessment.id, before=run.id)
+    counts = {"kept": 0, "changed_item": 0}
+    if before is None:
+        run.carried = counts
+        return counts
+    old_prints = before.response_fingerprints or {}
+    new_prints = run.response_fingerprints or {}
+    problem_of = {r.id: r.problem_id for r in assessment.responses}
+    for iid, cell in run.cells.items():
+        old = before.cells.get(iid)
+        if old is None or not (old.override is not None or old.justification or old.reviewed):
+            continue
+        rid = cell.response_id
+        if not old_prints.get(rid) or old_prints.get(rid) != new_prints.get(rid):
+            continue                                  # the answer is not the one decided on
+        key = iid.rsplit("#", 1)[-1]
+        then = _item_words(before.rubric_copy, problem_of.get(rid, ""), key)
+        now = _item_words(run.rubric_copy, problem_of.get(rid, ""), key)
+        if then is not None and then == now:
+            cell.override, cell.justification, cell.reviewed = old.override, old.justification, old.reviewed
+            resolve(cell, "addresses_grader" in cell.flags, no_answer="no_answer" in cell.flags)
+            counts["kept"] += 1
+        else:
+            cell.previous = {"final": old.final, "justification": old.justification}
+            counts["changed_item"] += 1
+    run.carried = counts
+    return counts
+
+
+def decide(run_id: str, response_id: str, grades: dict[str, int | None], justifications: dict[str, str],
+           checked: bool | None) -> list[Cell]:
+    """The instructor's decisions on one answer: a grade per item (None: the model's grade
+    stands), their own words per item, and whether they checked the answer."""
+    run = get_run(run_id)
+    cells = [c for c in run.cells.values() if c.response_id == response_id]
+    for cell in cells:
+        key = cell.instance_id.rsplit("#", 1)[-1]
+        if key in grades:
+            cell.override = grades[key]
+        if key in justifications:
+            cell.justification = justifications[key].strip()
+        if checked is not None:
+            cell.reviewed = checked
+        resolve(cell, "addresses_grader" in cell.flags, no_answer="no_answer" in cell.flags)
+    persist(run)
+    return cells
 
 
 def set_override(run_id: str, iid: str, final: int | None) -> Cell:

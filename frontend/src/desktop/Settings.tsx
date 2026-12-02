@@ -13,10 +13,12 @@ import {
   groupModels,
   saveGrading,
   saveProvider,
+  saveReviewSettings,
   testProvider,
   type Grading,
   type Kind,
   type ProviderView,
+  type ReviewSettings,
   type SettingsView,
   type TestResult,
 } from "./desktop";
@@ -75,6 +77,7 @@ export default function Settings({
     <>
       <AddProvider settings={settings} onAdded={(s, id) => (take(s), void test(id))} onError={setError} />
       <GradingOptions settings={settings} onSave={(g) => act(() => saveGrading(g))} />
+      <ReviewOptions review={settings.review} onSave={(r) => act(() => saveReviewSettings(r))} />
       <SideBox title="Data folder">
         <p className="g-muted small">
           Problem banks, runs, cached answers and these settings are kept in <code>{dataFolder}</code>. Keys are
@@ -421,6 +424,37 @@ function GradingOptions({ settings, onSave }: { settings: SettingsView; onSave: 
           }}
         />
       </label>
+    </SideBox>
+  );
+}
+
+function ReviewOptions({ review, onSave }: { review: ReviewSettings; onSave: (r: ReviewSettings) => void }) {
+  const field = (label: string, value: number, min: number, max: number, set: (n: number) => ReviewSettings, hint?: string) => (
+    <label className="g-field">
+      {label}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        defaultValue={value}
+        onBlur={(e) => {
+          const n = Math.min(max, Math.max(min, Number(e.target.value) || min));
+          if (n !== value) onSave(set(n));
+        }}
+      />
+      {hint && <span className="g-hint">{hint}</span>}
+    </label>
+  );
+  return (
+    <SideBox title="Review">
+      {field("Flag an item below this vote agreement (%)", Math.round(review.threshold * 100), 50, 100,
+        (n) => ({ ...review, threshold: n / 100 }), "80%: a 2-of-3 split is flagged.")}
+      {field("Review at least this share of the answers (%)", Math.round(review.share * 100), 0, 100,
+        (n) => ({ ...review, share: n / 100 }))}
+      {field("... and at least this many answers", review.floor, 0, 1000, (n) => ({ ...review, floor: n }))}
+      {field("Random answers, at least", review.least_random, 1, 1000, (n) => ({ ...review, least_random: n }),
+        "They come first: most of the AI's mistakes are unanimous, so only random answers find them.")}
+      <p className="g-hint">A review keeps the numbers it was made with; new ones apply to the next run's review.</p>
     </SideBox>
   );
 }

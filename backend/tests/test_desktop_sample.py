@@ -161,7 +161,9 @@ def test_sample_rounds_the_edit_loop_and_the_sample_first_stop(desktop, fake, me
     assert len(picked["response_ids"]) == 4 and picked["human_only"] is True and picked["available"] == 8
     estimate = desktop.post("/grader/api/runs/estimate", json={
         "assessment_id": aid, "k": 1, "kind": "sample", "response_ids": picked["response_ids"]}).json()
-    assert estimate == {"answers": 4, "grades": 8, "calls": 8, "cached": 0, "new": 8, "model": "@aoai-general/gpt-4.1"}
+    assert {k: estimate[k] for k in ("answers", "grades", "calls", "cached", "new", "model")} == {
+        "answers": 4, "grades": 8, "calls": 8, "cached": 0, "new": 8, "model": "@aoai-general/gpt-4.1"}
+    assert estimate["measured"] is None and estimate["seconds"] is None     # no sample round yet
 
     first = _sample_run(desktop, aid, picked["response_ids"], picked["seed"])
     assert first["status"] == "done" and first["config"]["kind"] == "sample"

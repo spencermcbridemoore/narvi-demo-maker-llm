@@ -274,6 +274,12 @@ class Cell(BaseModel):
     flags: list[str] = Field(default_factory=list)
     resolved_by: str = ""               # majority | tie_default | teacher
     override: int | None = None         # teacher's decision, wins over the model
+    # The instructor's own words for the grade, and whether they checked it (saved like
+    # overrides). ``previous``: their decision on an earlier run, kept for display when the
+    # item's wording changed since, so it did not carry over: {"final", "justification"}.
+    justification: str = ""
+    reviewed: bool = False
+    previous: dict | None = None
 
     def compact(self) -> dict:
         return self.model_dump(exclude={"samples"})
