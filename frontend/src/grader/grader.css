@@ -391,3 +391,8 @@ p.small, span.small { padding: 0; }
 .g-switch button.on.nocredit { background: #475569; color: #f1f5f9; }
 .g-justify { width: 100%; margin-top: 6px; font: inherit; font-size: 0.85rem; }
 .g-estimate { margin-top: 10px; }
+.g-why { margin: 8px 0; font-size: 0.86rem; }
+.g-why.flagged { color: #fde68a; }
+.g-review-item.flagged { border-left: 3px solid #fbbf24; padding-left: 10px; }
+.g-flag-reasons { margin: 6px 0 0; padding-left: 18px; font-size: 0.84rem; color: #fde68a; }
+.g-flag-reasons ul { margin: 2px 0; padding-left: 16px; color: #e2e8f0; }
