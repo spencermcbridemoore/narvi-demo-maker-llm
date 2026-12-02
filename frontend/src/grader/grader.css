@@ -396,3 +396,16 @@ p.small, span.small { padding: 0; }
 .g-review-item.flagged { border-left: 3px solid #fbbf24; padding-left: 10px; }
 .g-flag-reasons { margin: 6px 0 0; padding-left: 18px; font-size: 0.84rem; color: #fde68a; }
 .g-flag-reasons ul { margin: 2px 0; padding-left: 16px; color: #e2e8f0; }
+
+/* The desktop's Messages screen: one row per answer, opened to edit its grades and message. */
+.g-msg-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.g-msg { border-top: 1px solid var(--border); }
+.g-msg.note { border-left: 3px solid #fbbf24; }
+.g-msg-head { display: flex; align-items: center; gap: 10px; width: 100%; background: transparent; border: 0; color: inherit; padding: 7px 8px; cursor: pointer; text-align: left; font: inherit; }
+.g-msg-head:hover, .g-msg.open .g-msg-head { background: var(--panel-2); }
+.g-msg-id { font-weight: 600; min-width: 90px; }
+.g-msg-grades { display: inline-flex; gap: 3px; }
+.g-msg-grades .g-chip { padding: 1px 6px; }
+.g-msg-preview { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 0.85rem; }
+.g-msg-body { padding: 4px 12px 12px; }
+.g-msg-text { white-space: pre-wrap; font: inherit; font-size: 0.85rem; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 4px 0 8px; }

@@ -15,6 +15,7 @@ import {
   planFor,
   prepareExplanations,
   recognize,
+  toCsv,
 } from "./csv";
 
 describe("htmlToText", () => {
@@ -179,6 +180,44 @@ describe("gradedExport", () => {
     expect(rows[0][5]).toBe("rubric_1");
     expect(out.added).toEqual([]);
     expect(rows[1][5]).toBe("1");
+  });
+
+  it("adds the messages in one new column; every other cell, row and column stays as in the file", () => {
+    // The export already has human grades in rubric_1 (as Q7's does): they are replaced; rubric_2 is added.
+    const base = parseTable(explanations).rows;
+    const withHuman = toCsv([[...base[0], "rubric_1"], ...base.slice(1).map((r) => [...r, "9"])]);
+    const source = parseTable(withHuman).rows;
+    expect(source.slice(1).every((r) => r[5] === "9")).toBe(true);
+    const messages = new Map([
+      ["S001", 'Item 1 (earned): You use "Newton\'s second law", correctly.\nItem 2 (not earned): Your answer stops early.'],
+      ["S003", "Item 1 (earned): Fine.\nItem 2 (no grade yet)."],
+    ]);
+    const out = gradedExport(withHuman, grades, ["1", "2"], versions, { name: "feedback", values: messages });
+    const rows = parseTable(out.csv).rows;
+    expect(rows[0]).toEqual([...source[0], "rubric_2", "feedback"]);
+    expect(out.added).toEqual(["rubric_2", "feedback"]);
+    expect(rows.length).toBe(source.length);
+    const changed = new Set([5, 6, 7]); // rubric_1, rubric_2, feedback
+    rows.slice(1).forEach((r, i) => {
+      source[i + 1].forEach((cell, c) => {
+        if (!changed.has(c)) expect(r[c]).toBe(cell);
+      });
+    });
+    expect(rows.slice(1).map((r) => [r[0], r[5], r[6], r[7]])).toEqual([
+      ["x7Kp2Q", "1", "0", messages.get("S001")],
+      ["b3Nw9L", "0", "0", ""], // graded, no message given
+      ["Qe5Rt1", "1", "", messages.get("S003")],
+      ["mT4vZ8", "", "", ""], // not in the run
+    ]);
+    expect([...out.original]).toEqual([
+      ["S001", "x7Kp2Q"],
+      ["S002", "b3Nw9L"],
+      ["S003", "Qe5Rt1"],
+    ]);
+    // Read back, the file gives the same table: a second export over the first changes nothing.
+    const twice = gradedExport(out.csv, grades, ["1", "2"], versions, { name: "feedback", values: messages });
+    expect(parseTable(twice.csv).rows).toEqual(rows);
+    expect(twice.added).toEqual([]);
   });
 
   it("refuses a file that is not this bank's export", () => {

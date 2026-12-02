@@ -20,6 +20,7 @@ a = Analysis(
     datas=[
         (str(UI), "ui"),                                                    # the page (launcher.ui_dir)
         (str(BACKEND / "app" / "grader" / "prompts"), "app/grader/prompts"),  # read next to the code
+        (str(BACKEND / "app" / "desktop" / "prompts"), "app/desktop/prompts"),  # the message prompt
     ],
     # uvicorn loads its loop, protocol and lifespan parts by name.
     hiddenimports=collect_submodules("uvicorn"),

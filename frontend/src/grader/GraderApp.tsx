@@ -39,7 +39,7 @@ import { SampleStep } from "./Sample";
 import { errMsg, fmtInt } from "./util";
 import "./grader.css";
 
-type Step = "problem" | "rubric" | "responses" | "sample" | "grade" | "review" | "results";
+type Step = "problem" | "rubric" | "responses" | "sample" | "grade" | "review" | "messages" | "results";
 const STEPS: { id: Step; label: string }[] = [
   { id: "problem", label: "1 · Problem" },
   { id: "rubric", label: "2 · Rubric" },
@@ -56,6 +56,12 @@ const SAMPLE_STEPS: { id: Step; label: string }[] = [
   { id: "grade", label: "5 · Grade all" },
   { id: "review", label: "6 · Review" },
   { id: "results", label: "7 · Results & export" },
+];
+// Where the host writes student messages too (the desktop grader, Phase 5).
+const MESSAGE_STEPS: { id: Step; label: string }[] = [
+  ...SAMPLE_STEPS.slice(0, 6),
+  { id: "messages", label: "7 · Messages & export" },
+  { id: "results", label: "8 · Results" },
 ];
 const isSample = (r: { config: { kind?: string } } | null | undefined) => r?.config.kind === "sample";
 const DEFAULT_HARD_FLAGS = ["error", "tie", "quote_missing", "no_evidence", "addresses_grader"];
@@ -105,7 +111,19 @@ export type Shell = {
     bank: Bank;
     runs: RunSummary[];
     idMap: Record<string, string>;
-    onGo: (step: "rubric" | "results" | "grade") => void;
+    onGo: (step: "rubric" | "results" | "grade" | "messages") => void;
+    onError: (m: string) => void;
+    onRunChange: (r: Run) => void;
+  }) => ReactNode;
+  /** The desktop's Messages screen: student messages and the graded export (after Review). */
+  messages?: (args: {
+    bank: Bank;
+    runs: RunSummary[];
+    idMap: Record<string, string>;
+    /** The export the bank was made from, if this window still holds it (never uploaded). */
+    source: TextFile | null;
+    onSource: (f: TextFile) => void;
+    onGo: (step: "review" | "results" | "grade") => void;
     onError: (m: string) => void;
     onRunChange: (r: Run) => void;
   }) => ReactNode;
@@ -237,8 +255,9 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
 
   const mine = run && bank && run.assessment_id === bank.id ? run : null;
   const reachable = (s: Step) =>
-    s === "problem" || (!!bank && (s !== "results" || !!mine) && (s !== "review" || runs.some((r) => !isSample(r))));
-  const steps = health?.sample_first ? SAMPLE_STEPS : STEPS;
+    s === "problem" ||
+    (!!bank && (s !== "results" || !!mine) && ((s !== "review" && s !== "messages") || runs.some((r) => !isSample(r))));
+  const steps = health?.sample_first ? (shell?.messages ? MESSAGE_STEPS : SAMPLE_STEPS) : STEPS;
   // Grading everything waits for a sample round of the rubric as it is now (where the server asks for one).
   const needsSample =
     !!health?.sample_first &&
@@ -390,6 +409,22 @@ export default function GraderApp({ shell }: { shell?: Shell } = {}) {
               bank,
               runs,
               idMap,
+              onGo: setStep,
+              onError: setError,
+              onRunChange: setRun,
+            })}
+          </>
+        )}
+        {step === "messages" && bank && shell?.messages && (
+          <>
+            {shell.messages({
+              bank,
+              runs,
+              idMap,
+              source: sources.current[bank.id] ?? null,
+              onSource: (f) => {
+                sources.current[bank.id] = f;
+              },
               onGo: setStep,
               onError: setError,
               onRunChange: setRun,

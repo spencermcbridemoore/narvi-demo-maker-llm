@@ -42,7 +42,8 @@ window, a local server that only that window can use, and the data in
 [DESKTOP_PLAN.md](DESKTOP_PLAN.md). Built so far: the shell (Phase 1: loading the files
 and the rubric step work as in the web app) and model providers (Phase 2: Settings, keys in
 Windows Credential Manager, Test connection, grading with the chosen model). AI drafting
-is off. Phase 3 adds sample rounds, Phase 4 the review.
+is off. Phase 3 adds sample rounds, Phase 4 the review, Phase 5 the messages to students and
+the graded export.
 
 **Sample** (the step before "Grade all"): grade a few answers first, spread across the
 versions (5 to 30, default 10; from the answers with a human's grades when the export has
@@ -63,6 +64,22 @@ the random part the screen says what share of grades you changed and so about ho
 the unchecked grades may be wrong. Then: change the rubric and grade again (your decisions
 carry over where the item and the answer are unchanged), review another sample of new
 answers, or export. The review numbers are in Settings' side box.
+
+**Messages & export** (after Review): one message per answer, to the student, a line per
+item. The grader writes "earned" or "not earned" from the final grade; the AI writes only a
+sentence or two on why, from the reason (your own words where you wrote some in Review) and
+the quotes found in the answer. It never sees the whole answer, the problem, an id or a name,
+and a sentence of its that talks about a grade is left out. "Write 227 messages" shows the
+calls and tokens first. Open any answer to change a grade or the words; "needs your note"
+marks an item whose grade you changed without saying why, or whose grade changed after its
+words were written. The screen counts how many messages you opened (you need not open them
+all). **Save graded export**: choose your export file (the window's own Open dialog), then,
+after a confirmation, the Save dialog offers `<export>_ai.csv` next to it: every row and
+column as in your file, the grades in `rubric_1..N`, the messages in one new column,
+`feedback`, and optionally a details file beside it (`<export>_ai_details.csv`, one row per
+answer and item). Your export is never changed, and the original ids are worked out again
+from it in the window, never stored. The message model is in Settings' side box (default:
+the grading model at low effort).
 
 **Settings** opens by itself on the first start, and later from "⚙ Settings" in the
 header. Paste the UCF Orion key and choose **Save and test**: the key goes to Windows

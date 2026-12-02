@@ -568,7 +568,14 @@ export function prepareExplanations(text: string, roster: string[], pseudonymize
 
 // --- grades back into the export -----------------------------------------------
 
-export type GradedExport = { csv: string; matched: number; rows: number; added: string[] };
+export type GradedExport = {
+  csv: string;
+  matched: number;
+  rows: number;
+  added: string[];
+  /** One-time id -> the row's id exactly as in the file (for a details file), for the rows that line up. */
+  original: Map<string, string>;
+};
 
 /**
  * The explanations export a bank was made from, with grades in its own rubric_1..N
@@ -577,14 +584,17 @@ export type GradedExport = { csv: string; matched: number; rows: number; added: 
  * (in file order; a repeated id gets "-2", "-3" as on the server), so the original ids
  * never need to reach the server. ``grades`` maps "<one-time id>#<item key>" to 0/1, and
  * ``versions`` maps a one-time id to its version, to check that the file is the right
- * one. A row without a grade keeps those columns empty. Throws when the file is not an
- * explanations export, or no row lines up with the bank.
+ * one. A row without a grade keeps those columns empty. ``extra`` adds one more column (the
+ * desktop's student messages, "feedback"), filled per one-time id, or fills it where the
+ * export has it already. Throws when the file is not an explanations export, or no row
+ * lines up with the bank.
  */
 export function gradedExport(
   text: string,
   grades: Map<string, number | null>,
   keys: string[],
   versions: Map<string, string>,
+  extra?: { name: string; values: Map<string, string> },
 ): GradedExport {
   if (recognize(text).kind !== "explanations")
     throw new Error("This is not an explanations export (it needs ItemID, ProblemBody and Explanation columns).");
@@ -622,6 +632,17 @@ export function gradedExport(
     }
     column.set(key, at);
   }
+  let extraAt = -1;
+  if (extra) {
+    extraAt = names.indexOf(norm(extra.name));
+    if (extraAt < 0) {
+      header.push(extra.name);
+      added.push(extra.name);
+      extraAt = header.length - 1;
+    }
+  }
+  const idCol = names.findIndex((h) => ID_COLS.includes(h));
+  const original = new Map<string, string>();
   const out = body.map((row, i) => {
     const line = [...row, ...Array(Math.max(0, header.length - row.length)).fill("")];
     const { id, item } = ids[i] ?? { id: "", item: "" };
@@ -630,9 +651,11 @@ export function gradedExport(
       const grade = ours ? grades.get(`${id}#${key}`) : undefined;
       line[column.get(key)!] = grade === undefined || grade === null ? "" : String(grade);
     }
+    if (extra) line[extraAt] = ours ? (extra.values.get(id) ?? "") : "";
+    if (ours) original.set(id, (row[idCol] ?? "").trim());
     return line;
   });
-  return { csv: toCsv([header, ...out]), matched, rows: body.length, added };
+  return { csv: toCsv([header, ...out]), matched, rows: body.length, added, original };
 }
 
 /** What happened in the browser before the upload, as one plain paragraph. */

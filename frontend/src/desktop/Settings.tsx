@@ -12,11 +12,13 @@ import {
   getSettings,
   groupModels,
   saveGrading,
+  saveMessageSettings,
   saveProvider,
   saveReviewSettings,
   testProvider,
   type Grading,
   type Kind,
+  type MessageSettings,
   type ProviderView,
   type ReviewSettings,
   type SettingsView,
@@ -77,6 +79,7 @@ export default function Settings({
     <>
       <AddProvider settings={settings} onAdded={(s, id) => (take(s), void test(id))} onError={setError} />
       <GradingOptions settings={settings} onSave={(g) => act(() => saveGrading(g))} />
+      {!empty && <MessageOptions settings={settings} onSave={(m) => act(() => saveMessageSettings(m))} />}
       <ReviewOptions review={settings.review} onSave={(r) => act(() => saveReviewSettings(r))} />
       <SideBox title="Data folder">
         <p className="g-muted small">
@@ -424,6 +427,69 @@ function GradingOptions({ settings, onSave }: { settings: SettingsView; onSave: 
           }}
         />
       </label>
+    </SideBox>
+  );
+}
+
+function MessageOptions({ settings, onSave }: { settings: SettingsView; onSave: (m: MessageSettings) => void }) {
+  const m = settings.messages;
+  const provider = settings.providers.find((p) => p.id === (m.provider_id || settings.grading.provider_id));
+  const choices = modelChoices(provider);
+  const [typed, setTyped] = useState(m.model);
+  useEffect(() => setTyped(m.model), [m.model]);
+  const same = !m.provider_id && !m.model;
+  return (
+    <SideBox title="Message model">
+      <p className="g-muted small">
+        Writes the messages to students after Review.{" "}
+        {m.resolved_model
+          ? `Now: ${m.resolved_model}${m.reasoning ? `, ${m.effort} effort` : ""}${same ? " (the grading model)" : ""}.`
+          : (m.blocked ?? "")}
+      </p>
+      {settings.providers.length > 1 && (
+        <label className="g-field">
+          Provider
+          <select value={m.provider_id} onChange={(e) => onSave({ ...m, provider_id: e.target.value, model: "" })}>
+            <option value="">The grading model's provider</option>
+            {settings.providers.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className="g-field">
+        Model
+        {choices.length > 0 ? (
+          <select value={choices.includes(m.model) ? m.model : ""} onChange={(e) => onSave({ ...m, model: e.target.value })}>
+            <option value="">{m.provider_id ? "Choose a model" : "The grading model"}</option>
+            {choices.map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <div className="g-row">
+            <input value={typed} spellCheck={false} placeholder="Empty: the grading model" onChange={(e) => setTyped(e.target.value)} />
+            <button className="g-ghost small" disabled={typed.trim() === m.model} onClick={() => onSave({ ...m, model: typed.trim() })}>
+              Use
+            </button>
+          </div>
+        )}
+      </label>
+      <label className="g-field">
+        Reasoning effort (models that take one)
+        <select value={m.effort} onChange={(e) => onSave({ ...m, effort: e.target.value })}>
+          {settings.efforts.map((x) => (
+            <option key={x} value={x}>
+              {x}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="g-hint">A larger model at low effort writes clearer messages for little cost: one call per answer.</p>
     </SideBox>
   );
 }
