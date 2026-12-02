@@ -1,7 +1,8 @@
 // The desktop grader's Review screen (DESKTOP_PLAN.md section 4, steps 5 and 6; section 5 is
 // the rule). After grading everything: the random answers first, then the flagged ones, one
 // answer at a time with all its items: a grade switch, the instructor's own words, Checked. After
-// the random part, what it says about the unchecked grades; then the three next steps.
+// the random part, what it says about the unchecked grades; then the three next steps (the last:
+// Messages & export).
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { api, type Bank, type Cell, type Run, type RunSummary } from "../grader/api";
@@ -14,7 +15,7 @@ export type ReviewArgs = {
   bank: Bank;
   runs: RunSummary[];
   idMap: Record<string, string>;
-  onGo: (step: "rubric" | "results" | "grade") => void;
+  onGo: (step: "rubric" | "results" | "grade" | "messages") => void;
   onError: (m: string) => void;
   onRunChange: (r: Run) => void;
 };
@@ -169,14 +170,15 @@ export default function Review({ bank, runs, idMap, onGo, onError, onRunChange }
           <button className="g-ghost" disabled={busy} onClick={more}>
             Review another sample
           </button>
-          <button className={view.random_done ? "g-primary" : "g-ghost"} onClick={() => onGo("results")}>
-            Export →
+          <button className={view.random_done ? "g-primary" : "g-ghost"} onClick={() => onGo("messages")}>
+            Write messages and export →
           </button>
         </div>
         <p className="g-hint">
           Grading again after a rubric change keeps your decisions where the item and the answer are unchanged; for a
           changed item the old decision is shown and the answer comes back to the review. Another sample adds new random
-          answers (10% or 30, the larger). Student messages come with the next version.
+          answers (10% or 30, the larger). Messages to the students are written next, and go into the export with the
+          grades.
         </p>
       </section>
     </>

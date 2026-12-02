@@ -187,6 +187,54 @@ class KeepAwake:
         self.thread.join(timeout=5)
 
 
+class WindowFiles:
+    """The window's native Open and Save dialogs, for the export (routes: /export/choose and
+    /export/save). Called from a worker thread. pywebview's WinForms dialogs run on the thread
+    that calls them, and a WinForms dialog needs the window's own (STA) thread, so the call is
+    handed to that thread; the dialog is then modal to the window."""
+
+    TYPES = ("CSV files (*.csv)", "All files (*.*)")
+
+    def __init__(self, shown: dict):
+        self.shown = shown
+
+    def _on_window_thread(self, window, work):
+        try:
+            from System import Func, Type
+            from webview.platforms.winforms import BrowserView
+        except Exception:           # not WinForms: let pywebview handle it
+            return work()
+        form = BrowserView.instances.get(window.uid)
+        if form is None or not form.InvokeRequired:
+            return work()
+        box: dict = {}
+
+        def run():
+            box["out"] = work()
+
+        form.Invoke(Func[Type](run))
+        return box.get("out")
+
+    def _dialog(self, kind_name: str, **kwargs):
+        import webview
+
+        window = self.shown.get("window")
+        if window is None:
+            return None
+        kind = getattr(webview.FileDialog, kind_name)
+        picked = self._on_window_thread(
+            window, lambda: window.create_file_dialog(kind, file_types=self.TYPES, **kwargs))
+        if isinstance(picked, (list, tuple)):
+            picked = picked[0] if picked else None
+        return picked or None
+
+    def open_csv(self) -> str | None:
+        return self._dialog("OPEN", allow_multiple=False)
+
+    def save_csv(self, folder: str, name: str) -> str | None:
+        return self._dialog("SAVE", directory=folder or "", save_filename=name)
+
+
 def _confirm_close(window) -> bool:
     """Ask before the window closes while grading runs. True: close."""
     if not grading_now():
@@ -333,7 +381,8 @@ def _run(args, home: Home, instance: Instance) -> int:
     from .server import create_app      # only now: the grader must not be imported before prepare()
 
     app = create_app(token, port, ui_dir(), mode=mode, data_folder=str(home.root),
-                     settings_folder=home.root, on_show=on_show, on_quit=quit_requested.set)
+                     settings_folder=home.root, on_show=on_show, on_quit=quit_requested.set,
+                     files=WindowFiles(shown) if use_window else None)
     served = Served(app, sock)
     served.start()
     awake = KeepAwake().start()

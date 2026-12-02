@@ -1,0 +1,4 @@
+THE RUBRIC ITEMS FOR ONE STUDENT'S ANSWER
+{{items}}
+
+Write one explanation for each item above ({{numbers}}).

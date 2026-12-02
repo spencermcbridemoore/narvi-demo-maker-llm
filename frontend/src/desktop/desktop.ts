@@ -66,10 +66,21 @@ export type ReviewView = {
   carried: { kept: number; changed_item: number } | null;
 };
 
+/** The model that writes student messages: empty provider and model mean the grading model's. */
+export type MessageSettings = { provider_id: string; model: string; effort: string };
+export type MessageSettingsView = MessageSettings & {
+  resolved_provider: string;
+  resolved_model: string;
+  reasoning: boolean | null;
+  /** Why messages cannot be written now (no provider, no model, no key), or null. */
+  blocked: string | null;
+};
+
 export type SettingsView = {
   providers: ProviderView[];
   grading: Grading;
   review: ReviewSettings;
+  messages: MessageSettingsView;
   kinds: Record<Kind, { label: string; address: string; needs_key: boolean }>;
   efforts: string[];
   azure_api_version: string;
@@ -99,6 +110,100 @@ export type TestResult = {
   verdict: string;
   settings: SettingsView;
 };
+
+export type MessageItem = {
+  key: string;
+  label: string;
+  statement: string;
+  grade: number | null;
+  ai_grade: number | null;
+  /** The instructor's grade differs from the AI's. */
+  changed: boolean;
+  text: string;
+  /** Who wrote the explanation: the AI, you, the code (no answer), or nobody yet. */
+  source: "ai" | "you" | "code" | "";
+  /** Why this item needs your note, or "". */
+  needs_note: string;
+  /** Sentences of the AI's that were left out because they spoke about the grade. */
+  dropped: number;
+};
+export type MessageAnswer = {
+  response_id: string;
+  problem_id: string;
+  version: string;
+  no_answer: boolean;
+  items: MessageItem[];
+  /** The whole message as exported: one line per item, the grade written by code. */
+  message: string;
+  opened: boolean;
+  edited: boolean;
+  needs_note: boolean;
+};
+export type MessageJob = {
+  status: "running" | "done" | "cancelled" | "error";
+  mode: "missing" | "all";
+  model: string;
+  provider: string;
+  effort: string;
+  prompt_version: string;
+  calls: number;
+  done: number;
+  cached: number;
+  failed: number;
+  error: string | null;
+  stop_kind: string | null;
+  started: number;
+  finished: number | null;
+};
+export type MessagesView = {
+  run_id: string;
+  answers: MessageAnswer[];
+  total: number;
+  opened: number;
+  needs_note: number;
+  written: number;
+  job: MessageJob | null;
+  writing: boolean;
+  prompt_version: string;
+  model: MessageSettingsView;
+};
+export type MessageEstimate = {
+  answers: number;
+  calls: number;
+  cached: number;
+  new: number;
+  items: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost: number | null;
+  model: string;
+  effort: string;
+  provider: string;
+  blocked: string | null;
+};
+export type DetailRow = {
+  response_id: string;
+  problem_id: string;
+  item: string;
+  label: string;
+  statement: string;
+  grade: number | null;
+  ai_grade: number | null;
+  decided_by: string;
+  votes: string;
+  confidence: number | null;
+  flags: string;
+  checked: boolean;
+  your_justification: string;
+  ai_reason: string;
+  message_line: string;
+  written_by: string;
+  needs_note: string;
+};
+export type ChosenExport = { cancelled: true } | { cancelled: false; name: string; folder: string; text: string };
+export type SavedExport =
+  | { cancelled: true }
+  | { cancelled: false; path: string; name: string; folder: string; details: string | null };
 
 const UNREACHABLE = "The grader could not be reached. Start Rubric Grader again.";
 
@@ -136,6 +241,24 @@ export const deleteKey = (id: string) => call<SettingsView>(`/providers/${encode
 export const saveReviewSettings = (r: ReviewSettings) => call<SettingsView>("/settings/review", "PUT", r);
 export const openReview = (runId: string) => call<ReviewView>(`/review/${encodeURIComponent(runId)}`, "POST");
 export const moreReview = (runId: string) => call<ReviewView>(`/review/${encodeURIComponent(runId)}/more`, "POST");
+export const saveMessageSettings = (m: MessageSettings) => call<SettingsView>("/settings/messages", "PUT", m);
+const msgs = (runId: string) => `/messages/${encodeURIComponent(runId)}`;
+export const getMessages = (runId: string) => call<MessagesView>(msgs(runId));
+export const estimateMessages = (runId: string, mode: "missing" | "all") =>
+  call<MessageEstimate>(`${msgs(runId)}/estimate`, "POST", { mode });
+export const writeMessages = (runId: string, mode: "missing" | "all") =>
+  call<MessagesView>(`${msgs(runId)}/write`, "POST", { mode });
+export const cancelMessages = (runId: string) => call<MessagesView>(`${msgs(runId)}/cancel`, "POST");
+export const editMessage = (runId: string, responseId: string, texts: Record<string, string>) =>
+  call<{ ok: boolean }>(`${msgs(runId)}/answer`, "PUT", { response_id: responseId, texts });
+export const markOpened = (runId: string, responseId: string) =>
+  call<{ ok: boolean }>(`${msgs(runId)}/opened`, "POST", { response_id: responseId });
+export const messageDetails = (runId: string) => call<{ rows: DetailRow[] }>(`${msgs(runId)}/details`);
+/** The window's own Open dialog: the export file, read for the page (nothing is kept). */
+export const chooseExport = () => call<ChosenExport>("/export/choose", "POST");
+/** The window's own Save dialog, starting in ``folder``; the details file goes next to the export. */
+export const saveExport = (filename: string, folder: string, text: string, details: string | null) =>
+  call<SavedExport>("/export/save", "POST", { filename, folder, text, details });
 export const testProvider = (id: string, model = "") =>
   call<TestResult>(`/providers/${encodeURIComponent(id)}/test`, "POST", { model });
 

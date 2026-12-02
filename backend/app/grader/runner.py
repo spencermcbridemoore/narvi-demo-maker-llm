@@ -121,6 +121,9 @@ class Run(BaseModel):
     review: dict | None = None
     # How many of the instructor's decisions came over from an earlier run (carry_over).
     carried: dict | None = None
+    # A host's student messages for this run's answers and the job that wrote them (the
+    # desktop's, app.desktop.messages), kept with the run until export. Not in summaries.
+    messages: dict | None = None
     # The rubric this run graded with. Runs saved before this was recorded have none.
     rubric_hash: str = ""
     rubric_revision: int = 0
@@ -131,7 +134,7 @@ class Run(BaseModel):
     response_fingerprints: dict[str, str] | None = None
 
     def summary(self) -> dict:
-        return self.model_dump(exclude={"cells"})
+        return self.model_dump(exclude={"cells", "messages"})
 
 
 _RUNS: dict[str, Run] = {}

@@ -5,6 +5,8 @@
     grading     the grading model (provider and model), its effort, votes per item and
                 parallel calls: what the Grade step starts with
     review      the review rule's numbers (threshold, 10%, 30, R)
+    messages    the model that writes student messages (provider, model, effort); empty
+                means the grading model, at low effort
 
 Keys live in Windows Credential Manager (keys.py), never here.
 """
@@ -57,11 +59,21 @@ class Review(BaseModel):
     least_random: int = Field(30, ge=1, le=1000)
 
 
+class MessageModel(BaseModel):
+    """The model that writes student messages (messages.py). An empty provider and model mean
+    the grading model's; the effort defaults to low (used only by models that take one)."""
+
+    provider_id: str = ""
+    model: str = ""
+    effort: str = "low"
+
+
 class Settings(BaseModel):
     version: int = 1
     providers: list[Provider] = Field(default_factory=list)
     grading: Grading = Field(default_factory=Grading)
     review: Review = Field(default_factory=Review)
+    messages: MessageModel = Field(default_factory=MessageModel)
 
     def provider(self, provider_id: str) -> Provider | None:
         return next((p for p in self.providers if p.id == provider_id), None)

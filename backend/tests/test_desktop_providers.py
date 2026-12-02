@@ -44,6 +44,7 @@ BUSY_KEY = "fake-busy-key-1111111111-aaaaaaaaaa"
 ORION_MODELS = ["@aoai-general/gpt-5.4-mini", "@aoai-general/gpt-4.1", "@aif-general/Llama-3.3-70B-Instruct",
                 "@private-group/gpt-5.4", "@capped/gpt-5.4-mini", "@aoai-general/gpt-5-flat"]
 SCHEMA_FIELDS = {"comparison", "evidence", "verdict"}
+MESSAGE_FIELDS = {"items"}            # the message model's reply (app.desktop.messages)
 
 PROBLEM_INFO = (
     "problem_id,problem_text,rubric_item,weight\n"
@@ -173,6 +174,13 @@ def _handler(fake: Fake):
             if limited:
                 return self._send(412, {"status": "failure", "message": "API Key Usage Limit Exceeded", "code": "04"})
             user = next(m["content"] for m in body["messages"] if m["role"] == "user")
+            if _is_message_request(body):
+                return self._send(200, {
+                    "id": "chatcmpl-fake", "object": "chat.completion", "created": int(time.time()), "model": model,
+                    "choices": [{"index": 0, "finish_reason": "stop",
+                                 "message": {"role": "assistant", "content": json.dumps(_message_reply(model, user))}}],
+                    "usage": {"prompt_tokens": 150, "completion_tokens": 40, "total_tokens": 190},
+                })
             answer = user.split("<response>")[-1].split("</response>")[0].strip() if "<response>" in user else ""
             credit = "gravity" in answer.lower() or "earth" in answer.lower()
             evidence = [answer[:20]] if answer else []
@@ -193,9 +201,31 @@ def _handler(fake: Fake):
     return Handler
 
 
+def _is_message_request(body: dict) -> bool:
+    schema = ((body.get("response_format") or {}).get("json_schema") or {}).get("schema") or {}
+    return set(schema.get("properties", {})) == MESSAGE_FIELDS
+
+
+def _message_reply(model: str, user: str) -> dict:
+    """Made-up explanations for a message request, one per item it names. Models named
+    "gradetalk" state a grade (the opposite of the result, too); "silent" ones skip the
+    last item."""
+    items = re.findall(r'<item number="([^"]+)">(.*?)</item>', user, re.S)
+    out = []
+    for key, block in items:
+        met = "Result: met" in block
+        text = "Your answer shows this clearly." if met else "Your answer does not show this yet."
+        if "gradetalk" in model:
+            text = ("You earned full credit for this item. " if not met else "You lose points here. ") + text
+        out.append({"item": key, "explanation": text})
+    if "silent" in model and out:
+        out.pop()
+    return {"items": out}
+
+
 def _shape_problem(body: dict) -> str | None:
-    """What is wrong with a grading request, or None: the grader's messages, and strict
-    json_schema output with exactly the verdict's fields."""
+    """What is wrong with a grading or message request, or None: the grader's messages, and
+    strict json_schema output with exactly the verdict's (or the message reply's) fields."""
     roles = [m.get("role") for m in body.get("messages", [])]
     if roles != ["system", "user"]:
         return f"unexpected messages {roles}"
@@ -206,10 +236,17 @@ def _shape_problem(body: dict) -> str | None:
     schema = js.get("schema") or {}
     if js.get("strict") is not True:
         return "json_schema must be strict"
-    if set(schema.get("properties", {})) != SCHEMA_FIELDS or set(schema.get("required", [])) != SCHEMA_FIELDS:
+    fields = MESSAGE_FIELDS if _is_message_request(body) else SCHEMA_FIELDS
+    if set(schema.get("properties", {})) != fields or set(schema.get("required", [])) != fields:
         return "schema fields"
     if schema.get("additionalProperties") is not False:
         return "schema must not allow other fields"
+    if fields is MESSAGE_FIELDS:
+        item = schema["properties"]["items"].get("items") or {}
+        if "$ref" in item:
+            item = (schema.get("$defs") or {}).get(item["$ref"].rsplit("/", 1)[-1], {})
+        if set(item.get("required", [])) != {"item", "explanation"} or item.get("additionalProperties") is not False:
+            return "message items must be strict"
     return None
 
 

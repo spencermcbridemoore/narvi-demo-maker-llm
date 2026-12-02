@@ -4,9 +4,9 @@ Proposed 2026-11-24 and agreed with every default on 2026-11-30. This file is th
 desktop grader. Update it when a decision changes; do not let it drift. The web grader's plan is
 [GRADER_PLAN.md](GRADER_PLAN.md), and [GRADER.md](GRADER.md) describes what is built.
 
-- **Status:** Phases 1 to 3 (the shell, providers, sample rounds; PRs #11 to #13) are merged
-  into `grader-mvp` (sections 14 to 16). Phase 4 (review) is built on branch
-  `desktop-p4-review` (section 17); its gate is partly done (see there).
+- **Status:** Phases 1 to 4 (the shell, providers, sample rounds, review; PRs #11 to #15) are
+  merged into `grader-mvp` (sections 14 to 17). Phase 5 (messages) is built on branch
+  `desktop-p5-messages` (section 18); its gate waits for the owner.
 - **Each phase:** its own branch off `grader-mvp`, one PR into `grader-mvp`, runnable with tests
   at the end, and the owner's OK before the next. Ask before every commit, push and PR. Nothing
   here touches the server: the web grader on Jetstream2 stays as it is.
@@ -610,3 +610,115 @@ not found in the answer listed. `frontend/src/desktop/flags.ts` (4 tests in `fla
 fake provider gained two made-up models for it (one unsure, one that misquotes). Checked in a
 browser with those models: 11 flagged answers, each with its reasons. Frontend 27 tests, backend
 190 passed / 4 skipped; build and smoke test pass.
+
+## 18. Phase 5 as built (2026-12-02)
+
+**New files.**
+- `backend/app/desktop/messages.py`: what each item's explanation is written from
+  (`answers_of`), the message prompt (`build_messages`), one call per answer (`call_once`, strict
+  JSON: one explanation per item number), the guard that keeps grades out of the model's words
+  (`grade_free`), "needs your note" (`needs_note`), the instructor's own words (`edit`), the
+  writing job (`start_job`, cached and stopped after repeated failures like a grading run), the
+  screen's view and the details rows.
+- `backend/app/desktop/prompts/message_system.txt` and `message_user.txt`: the message prompt.
+  Its version (`messages.PROMPT_VERSION`, `a32fbdf8e8`) is its own; the grading prompt stays
+  `21999e7c82`.
+- `frontend/src/desktop/Messages.tsx`: the Messages & export screen.
+- Tests: `backend/tests/test_desktop_messages.py` (14), `frontend/src/desktop/messages.test.ts`
+  (1), one more in `frontend/src/grader/csv.test.ts`.
+
+**Changes to shared code** (the web app and batch behave as before; their tests pass unchanged):
+- `Run.messages`: a host's messages and the job that wrote them, kept with the run like
+  `Run.review`, and left out of run summaries and headers (`GET /runs` and `GET /runs/{id}` do not
+  carry them).
+- `csv.ts` `gradedExport` takes an optional extra column (the messages, `feedback`) and returns
+  each row's id as it is in the file, for the details file. Without the extra column it writes
+  exactly what it wrote before.
+- `GraderApp.tsx`: a host can add a Messages screen (`Shell.messages`); the desktop's steps are
+  then Problem, Rubric, Responses, Sample, Grade all, Review, **Messages & export**, Results.
+  Review's last choice became "Write messages and export".
+
+**Desktop routes.** `PUT /desktop/api/settings/messages` (the message model); `GET
+/desktop/api/messages/{run}`, `POST .../estimate`, `.../write` (the missing ones, or all again),
+`.../cancel`, `PUT .../answer` (the instructor's words), `POST .../opened`, `GET .../details`;
+`POST /desktop/api/export/choose` and `/export/save` (the window's own Open and Save dialogs).
+
+**How a message is made.** One call per answer, for the items the model may write. Per item the
+model is told the statement (not its specifications), "met" or "not met", why (the instructor's
+words where they wrote some in Review, else the reason of the AI's winning vote), and the quotes
+from the answer that are found in it word for word. It is never told the problem, the whole
+answer, an id or a name; an answer's ids are taken out of any reason before it is sent. Code then
+writes each line, `Item 1 (earned): <explanation>`, from the final grade; a sentence of the
+model's that talks about earning, credit, points, a score or a grade is left out (the screen says
+so). A no-answer row gets "No answer was submitted." from code, with no call.
+
+**Needs your note** (an amber mark; the item's line then says only earned or not earned): a grade
+the instructor changed without saying why (the model is not asked: the AI's reason argues for the
+other grade); an item with no grade; an item the model wrote nothing for, or whose words were all
+left out; and an item whose grade changed after its words were written (those words are set
+aside: they would argue for the old grade). Words the instructor types are theirs and are never
+written over.
+
+**The Messages & export screen.** "Write 227 messages" with the estimate beside it (calls, how
+many come from the cache, tokens in, the cost where the model has a price); progress and Cancel;
+then the list: one row per answer with its grades (an asterisk on a changed one), the start of its
+message, "needs your note" and "opened". A row opens to every item's statement, a Credit / No
+credit switch, the explanation (editable), and the message as the student will read it; opening a
+row counts it as opened. Filters: all, needs your note, not opened. Save graded export: choose your
+export file (in the window, its own Open dialog, so the copy can go next to it), optionally a
+details file, then a confirmation ("You opened 31 of 227 messages. 4 still need your note ...")
+and the window's Save dialog, which starts in the export's folder with `<export>_ai.csv`. In the
+browser, the file is chosen and saved as downloads. The side box: Write all again, the message
+model, Results.
+
+**Settings.** Settings' side box gains "Message model": the provider (default: the grading
+model's), the model (default: the grading model), the effort (default: low).
+
+**Export.** Every row and column of the file as it is; the grades in `rubric_1..N` (filled where
+the export has them, as Q7's does, added where it does not); the messages in one new column,
+`feedback`, one line per item. The file is written as UTF-8 with a byte-order mark, so Excel reads
+accents and symbols. The details file (`<export>_ai_details.csv`, beside it) has one row per answer
+and item: the id as in the file, ItemID, item, statement, grade, the AI's grade, who decided,
+votes, confidence, flags, checked, your justification, the AI's reason, the message line, who
+wrote it, and what still needs a note. The original ids are worked out again in the window from
+the export, as in the web app; the export file is read for the page and the copy written where the
+instructor chooses, and neither is kept by the grader. A file open in Excel cannot be written:
+the screen says so in words.
+
+**Decided while building.**
+- Identical message prompts share one cached answer (two answers with the same grades, reasons
+  and quotes get the same explanations).
+- pywebview's WinForms file dialogs run on the calling thread, and a WinForms dialog needs the
+  window's own thread: `launcher.WindowFiles` hands the call to it, so the dialog is modal to the
+  window.
+- The message model's effort applies only to models that take one (as grading).
+
+**Checked.**
+- Backend tests: 204 passed, 4 skipped (14 new): code writes every grade and each line matches the
+  run's final grade; a model that states grades (and wrong ones) has those sentences left out; a
+  model that skips an item leaves a note; a changed grade without words is marked and not sent,
+  with the instructor's words sent instead where they exist; a grade changed after writing sets
+  the old words aside; the instructor's words are never written over; no id, problem text or whole
+  answer in any message request, and no specification, external id or unfound quote in a built
+  prompt; the message prompt version is pinned and differs from the grading one (unchanged);
+  writing stops after repeated usage-limit failures; messages wait for a full run; the export
+  dialogs (open, cancel, save with a BOM, the details file beside it, a page's name used only as a
+  suggestion, the file never kept, a locked file said in words, no dialogs without a window); the
+  web app has no message routes and run lists carry no messages. Frontend: 29 tests (2 new: the
+  export round-trip, where only `rubric_N` and `feedback` change, and a second export over the
+  first changes nothing; the details file by original id).
+- In a browser with a made-up bank and the fake provider: the eight steps, Write 11 messages (3
+  from the cache), a row opened and counted, a grade changed (its old words set aside, "needs your
+  note"), a note typed and saved (0 need a note), the message model in Settings.
+- The window's Open and Save dialogs, from source in a window of its own (a throwaway data
+  folder): each opened modal to the window through the API and closed again.
+- Real, through UCF's gateway: 10 messages on made-up answers (one problem, two items) with
+  `@aoai-general/gpt-5.4-mini` at low effort: 10 calls in 2.4 s, 5,559 tokens in and 1,037 out,
+  none failed, no sentence left out for talking about a grade; the changed grade without words
+  was marked.
+- The real Q7 export through `gradedExport` with made-up grades and messages (counts only, in a
+  test that was not kept): 250 of 250 rows line up, the five original columns unchanged, the
+  existing `rubric_1..5` filled and only `feedback` added.
+- The build: a 47 MB folder, a 25.5 MB zip, the message prompt inside it; the smoke test passes.
+
+**The owner's gate:** export Q7 with messages and open it in Excel (GRADER.md, "Desktop grader").

@@ -150,12 +150,13 @@ not been built. Build them first (GRADER.md, "Desktop grader"), then start it ag
 def create_app(token: str, port: int, ui_dir: Path | None, *, mode: str = "window",
                data_folder: str = "", settings_folder: Path | str | None = None,
                on_show: Callable[[], None] | None = None,
-               on_quit: Callable[[], None] | None = None) -> Lock:
+               on_quit: Callable[[], None] | None = None, files=None) -> Lock:
     """The desktop app, behind the lock. ``mode`` is how it is shown: "window",
     "browser", or "server" (no window: tests and the smoke check). ``settings_folder``
     holds settings.json (None: settings in memory only). ``on_show`` brings the window (or
     the browser) forward; ``on_quit`` stops the app in the browser, which has no window to
-    close."""
+    close. ``files`` opens the window's native Open and Save dialogs for the export
+    (launcher.WindowFiles); None where there is no window."""
     from ..grader.api import router as grader_router
     from .routes import make_router
 
@@ -192,7 +193,7 @@ def create_app(token: str, port: int, ui_dir: Path | None, *, mode: str = "windo
         on_quit()
         return {"quitting": True}
 
-    app.include_router(make_router(store))
+    app.include_router(make_router(store, files))
     app.include_router(grader_router)
 
     page = ui_dir / PAGE if ui_dir else None

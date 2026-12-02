@@ -121,7 +121,7 @@ def list_run_ids() -> list[str]:
 
 
 def run_header(run_id: str) -> dict:
-    """A saved run without its cells, read without building the whole run in memory
+    """A saved run without its cells (or a host's messages), read without building the whole run in memory
     (a full run is about a megabyte). Used to list runs and to find a bank's runs."""
     path = data_dir() / "runs" / f"{_safe(run_id)}.json"
     if not path.is_file():
@@ -133,6 +133,7 @@ def run_header(run_id: str) -> dict:
         if not isinstance(data, dict):
             raise ValueError(run_id)
         data.pop("cells", None)
+        data.pop("messages", None)
         hit = _RUN_INDEX[run_id] = (mtime, data)
     return dict(hit[1])
 
